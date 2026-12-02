@@ -135,7 +135,7 @@ npm run dev                      # локальный просмотр на http
    git push --follow-tags origin main
    ```
 
-3. **CI проверяет** (`ci.yml`): `npm run validate` на ubuntu-24.04.
+3. **CI проверяет** (`ci.yml`): `npm run validate` на ubuntu-26.04.
 
 4. **Тег запускает `release.yml`:**
    - Проверяет согласованность версий (tag vs package.json).
@@ -184,7 +184,7 @@ npm run dev                      # локальный просмотр на http
    `GITHUB_SERVER_URL` / `GITHUB_REPOSITORY` (org —
    `github.repository_owner`).
 
-4. Раннер: `ubuntu-24.04`.
+4. Раннер: `ubuntu-26.04`.
 5. DNS: A-записи для apex (`slovo-propovedi.ru`) и `www` указывают на VPS.
 6. Первый релиз — тег `v0.1.0`.
 
