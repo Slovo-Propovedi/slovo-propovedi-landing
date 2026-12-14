@@ -141,9 +141,11 @@ docker run --rm -p 8080:8080 slovo-propovedi-landing
   type (`application/vnd.android.package-archive`), forces `Content-Disposition:
   attachment`, and caches immutably.
 - `location = /apk/latest.json` serves the metadata contract with `no-cache`
-  and `Access-Control-Allow-Origin: *` — the mobile web build fetches it
-  cross-origin to offer the APK download (GET-only public metadata, no
-  credentials; the `*.apk` downloads are navigations and need no CORS).
+  and `Access-Control-Allow-Origin: https://__WEB_HOSTNAME__` (baked at image
+  build by the same sed as the /web redirect) — the mobile web build at the web
+  hostname is the single allowed cross-origin consumer: it fetches the public
+  metadata to offer the APK download (GET-only, no credentials; no wildcard —
+  least privilege; the `*.apk` downloads are navigations and need no CORS).
 - The Dockerfile does **not** create `/usr/share/nginx/html/apk`; the systemd
   unit's read-only bind mount from `/slovo/landing/apk` creates the mountpoint
   automatically. **Do not COPY apk files into the image.**

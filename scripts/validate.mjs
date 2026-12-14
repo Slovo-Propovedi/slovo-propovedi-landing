@@ -270,12 +270,23 @@ if (html) {
 // re-guarded in the Dockerfile.
 if (existsSync('nginx.conf')) {
   const nginx = read('nginx.conf')
+  // Two consumers: the /web 302 redirect and the Access-Control-Allow-Origin
+  // header on /apk/latest.json — the web app origin is the single allowed
+  // cross-origin consumer of the public metadata.
   const placeholderCount = (nginx.match(/__WEB_HOSTNAME__/g) || []).length
-  if (placeholderCount !== 1) {
-    bad(`nginx.conf: expected exactly 1 __WEB_HOSTNAME__ placeholder, found ${placeholderCount}`)
+  if (placeholderCount !== 2) {
+    bad(
+      `nginx.conf: expected exactly 2 __WEB_HOSTNAME__ placeholders (/web redirect + CORS header), found ${placeholderCount}`
+    )
   }
   if (!/location = \/web \{[\s\S]*?return 302 https:\/\/__WEB_HOSTNAME__;/.test(nginx)) {
     bad('nginx.conf: /web location must return 302 to https://__WEB_HOSTNAME__')
+  }
+  if (!/add_header Access-Control-Allow-Origin "https:\/\/__WEB_HOSTNAME__" always;/.test(nginx)) {
+    bad('nginx.conf: latest.json CORS must allow only the baked web app origin (https://__WEB_HOSTNAME__)')
+  }
+  if (/Access-Control-Allow-Origin "\*"/.test(nginx)) {
+    bad('nginx.conf: wildcard Access-Control-Allow-Origin must not return (least privilege)')
   }
   if (nginx.includes('WEB_APP_URL')) {
     bad('nginx.conf: stale WEB_APP_URL reference remains')
