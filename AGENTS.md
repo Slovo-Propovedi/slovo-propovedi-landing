@@ -140,7 +140,10 @@ docker run --rm -p 8080:8080 slovo-propovedi-landing
 - `location ~* ^/apk/.+\.apk$` in `nginx.conf` maps the correct Android MIME
   type (`application/vnd.android.package-archive`), forces `Content-Disposition:
   attachment`, and caches immutably.
-- `location = /apk/latest.json` serves the metadata contract with `no-cache`.
+- `location = /apk/latest.json` serves the metadata contract with `no-cache`
+  and `Access-Control-Allow-Origin: *` — the mobile web build fetches it
+  cross-origin to offer the APK download (GET-only public metadata, no
+  credentials; the `*.apk` downloads are navigations and need no CORS).
 - The Dockerfile does **not** create `/usr/share/nginx/html/apk`; the systemd
   unit's read-only bind mount from `/slovo/landing/apk` creates the mountpoint
   automatically. **Do not COPY apk files into the image.**

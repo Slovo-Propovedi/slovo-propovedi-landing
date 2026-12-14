@@ -223,7 +223,7 @@ async function resolveReleasesUrl() {
    before "TV") fall through to the phone APK; conversely, a phone UA that
    happens to carry one of these tokens would be served the TV build. */
 const IS_ANDROID = /android/i.test(navigator.userAgent)
-const TV_UA_RE = /\b(TV|AFT(\d|[\w]*\d)|Bravia|Chromecast|Google\s?TV)\b/i
+const TV_UA_RE = /\b(TV|AFT\w*\d|Bravia|Chromecast|Google\s?TV)\b/i
 const IS_TV = IS_ANDROID && TV_UA_RE.test(navigator.userAgent)
 
 const APK_LABEL = 'Скачать APK'
