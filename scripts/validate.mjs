@@ -60,7 +60,7 @@ if (!html) {
 } else {
   if (!/<html[^>]*\blang="ru"/.test(html)) bad('index.html: missing lang="ru"')
 
-  for (const id of ['download-btn', 'meta-version', 'meta-size', 'meta-date', 'meta-sha256', 'sha-copy', 'screenshots-list']) {
+  for (const id of ['download-btn', 'meta-version', 'meta-size', 'meta-date', 'meta-sha256', 'sha-copy', 'screenshots-list', 'alt-lead', 'alt-links']) {
     if (!new RegExp(`id="${id}"`).test(html)) bad(`index.html: missing id="${id}"`)
   }
 
