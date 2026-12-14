@@ -1,7 +1,8 @@
 /* Слово.Проповеди — landing page behaviour.
    Vanilla JS, no frameworks. Populates download metadata from /apk/latest.json
-   and adjusts the hero CTA for the visitor's platform: Android visitors see
-   the APK download; iOS and desktop visitors see the web-app link. */
+   and adjusts the hero CTA for the visitor's platform: Android TV visitors get
+   the TV APK, other Android visitors the phone APK; iOS and desktop visitors
+   get the web-app link. */
 
 'use strict'
 
@@ -69,6 +70,30 @@ const $ = (id) => document.getElementById(id)
 /* --- Parse the latest.json payload into trusted fields --- */
 const APK_FILENAME_RE = /^[\w.\-]+\.apk$/
 const APK_DOWNLOAD_URL_RE = /^\/apk\/[\w.\-]+\.apk$/
+const SHA256_RE = /^[0-9a-f]{64}$/i
+
+// Optional TV build. The release contract grows a `tv` object once the mobile
+// workflow starts attaching the TV archive; absence is the pre-TV state and is
+// not an error (the CTA then serves the phone APK to TV visitors too). A
+// present-but-malformed object is a producer bug and fails closed like every
+// other trusted field — the button must never point nowhere or off-site.
+function parseTvArtifact(tv) {
+  if (tv === undefined || tv === null) return null
+  if (typeof tv !== 'object') throw new Error('latest.json: invalid tv')
+  const { filename, size, sha256, downloadUrl } = tv
+  if (typeof filename !== 'string' || !APK_FILENAME_RE.test(filename)) {
+    throw new Error('latest.json: invalid tv.filename')
+  }
+  if (typeof size !== 'number' || size < 0) throw new Error('latest.json: invalid tv.size')
+  if (typeof sha256 !== 'string' || !SHA256_RE.test(sha256)) throw new Error('latest.json: invalid tv.sha256')
+  // Same trust chain as the phone URL: a same-origin /apk path or the derived
+  // one; an absolute/foreign URL never reaches the DOM.
+  const trustedDownloadUrl =
+    typeof downloadUrl === 'string' && APK_DOWNLOAD_URL_RE.test(downloadUrl)
+      ? downloadUrl
+      : `/apk/${filename}`
+  return { filename, size, sha256, downloadUrl: trustedDownloadUrl }
+}
 
 function parseRelease(data) {
   if (!data || typeof data !== 'object') throw new Error('latest.json: payload is not an object')
@@ -80,7 +105,7 @@ function parseRelease(data) {
     throw new Error('latest.json: invalid filename')
   }
   if (typeof size !== 'number' || size < 0) throw new Error('latest.json: invalid size')
-  if (typeof sha256 !== 'string' || !/^[0-9a-f]{64}$/i.test(sha256)) throw new Error('latest.json: invalid sha256')
+  if (typeof sha256 !== 'string' || !SHA256_RE.test(sha256)) throw new Error('latest.json: invalid sha256')
   if (typeof date !== 'string' || Number.isNaN(Date.parse(date))) throw new Error('latest.json: invalid date')
   // downloadUrl must be a same-origin path under the /apk mount; anything else
   // (absolute URLs, other origins, non-strings) falls back to the derived path.
@@ -88,7 +113,15 @@ function parseRelease(data) {
     typeof downloadUrl === 'string' && APK_DOWNLOAD_URL_RE.test(downloadUrl)
       ? downloadUrl
       : `/apk/${filename}`
-  return { version, filename, size, sha256, date, downloadUrl: trustedDownloadUrl }
+  return {
+    version,
+    filename,
+    size,
+    sha256,
+    date,
+    downloadUrl: trustedDownloadUrl,
+    tv: parseTvArtifact(data.tv),
+  }
 }
 
 /* --- Pure formatters --- */
@@ -102,18 +135,29 @@ function formatDate(iso) {
 
 /* --- Render metadata into the DOM --- */
 function renderRelease(release) {
+  // The artifact this visitor's button serves: Android TV gets the TV build
+  // when the release publishes one (latest.json `tv`); every other visitor —
+  // including a TV visitor while the release has no TV asset — gets the phone
+  // APK. The metadata card describes the served artifact, so TV visitors see
+  // the TV build's size/hash.
+  const artifact = IS_TV && release.tv ? release.tv : release
+
   $('meta-version').textContent = release.version
-  $('meta-size').textContent = formatSize(release.size)
+  $('meta-size').textContent = formatSize(artifact.size)
   $('meta-date').textContent = formatDate(release.date)
   const sha = $('meta-sha256')
-  sha.textContent = release.sha256
-  sha.title = release.sha256
+  sha.textContent = artifact.sha256
+  sha.title = artifact.sha256
 
   // On Android the primary button is the APK download; on iOS/desktop the
   // alt-line link below the button carries the APK link instead.
   const apkLink = IS_ANDROID ? $('download-btn') : $('alt-link')
-  apkLink.href = release.downloadUrl
-  apkLink.setAttribute('download', release.filename)
+  apkLink.href = artifact.downloadUrl
+  apkLink.setAttribute('download', artifact.filename)
+
+  // Now that the artifact is known, settle the Android CTA: the TV variant
+  // only when the TV build is actually being served.
+  if (IS_ANDROID) applyAndroidCtaVariant(Boolean(IS_TV && release.tv))
 
   // SHA copy is only meaningful once real metadata is rendered.
   $('sha-copy').disabled = false
@@ -162,13 +206,41 @@ async function resolveReleasesUrl() {
   // All probes failed — keep the static primary fallback.
 }
 
-/* --- Platform detection (once at boot, reused in renderRelease) --- */
+/* --- Platform detection (once at boot, reused in renderRelease) ---
+   Android TV is Android plus a TV device token; UA sniffing is the only signal
+   a static page has. Covered: Android TV UAs carrying "TV" as the device, Fire
+   TV models reported as AFT* with a digit (AFTMM, AFTM3, AFTV2, ...), Sony
+   Bravia, Chromecast / Google TV set-top boxes, and the TV Bro browser.
+   Limits: older Fire TV codes without a digit (AFTB, AFTM), a TV browser that
+   spoofs a plain phone UA, and compact tokens like `SmartTV` (no word boundary
+   before "TV") fall through to the phone APK; conversely, a phone UA that
+   happens to carry one of these tokens would be served the TV build. */
 const IS_ANDROID = /android/i.test(navigator.userAgent)
+const TV_UA_RE = /\b(TV|AFT(\d|[\w]*\d)|Bravia|Chromecast|Google\s?TV)\b/i
+const IS_TV = IS_ANDROID && TV_UA_RE.test(navigator.userAgent)
+
+const APK_LABEL = 'Скачать APK'
+const TV_APK_LABEL = 'Скачать APK для Android TV'
+
+/* --- Android CTA variant: label + icon match the artifact the button serves ---
+   `hidden` is toggled with toggleAttribute (not the .hidden property): as an
+   IDL reflector it lives on HTMLElement and is not inherited by SVG elements,
+   so a plain assignment would never reach the attribute the CSS guard matches. */
+function applyAndroidCtaVariant(useTv) {
+  $('download-btn-label').textContent = useTv ? TV_APK_LABEL : APK_LABEL
+  $('icon-download').toggleAttribute('hidden', true)
+  $('icon-android').toggleAttribute('hidden', useTv)
+  $('icon-tv').toggleAttribute('hidden', !useTv)
+}
 
 /* --- Platform-aware CTA: swap button & alt-line for non-Android visitors --- */
 function adjustCtaForPlatform() {
-  // Static HTML is the Android/no-JS variant — nothing to do.
-  if (IS_ANDROID) return
+  // Static HTML is the Android/no-JS variant: the APK link already points the
+  // right way, only the icon (and, on TV, the label) change here.
+  if (IS_ANDROID) {
+    applyAndroidCtaVariant(IS_TV)
+    return
+  }
 
   const btn = $('download-btn')
   const btnLabel = $('download-btn-label')
@@ -183,9 +255,7 @@ function adjustCtaForPlatform() {
   btn.rel = 'noopener'
   btn.removeAttribute('download')
   btnLabel.textContent = 'Открыть веб-версию'
-  // toggleAttribute (not the .hidden property): `hidden` as an IDL reflector
-  // lives on HTMLElement and is not inherited by SVG elements, so a plain
-  // assignment would never reach the attribute the CSS guard matches on.
+  // toggleAttribute (not the .hidden property) — see applyAndroidCtaVariant.
   iconDl.toggleAttribute('hidden', true)
   iconWeb.toggleAttribute('hidden', false)
 

@@ -74,8 +74,9 @@ scripts/
                       #   writes Traefik labels, installs refresh units
   vps-refresh-apk.sh  # Runs ON the VPS as `slovo` (sandboxed unit): fetches the
                       #   latest mobile release (Forgejo → Codeberg → GitHub),
-                      #   verifies the pinned APK signer, publishes APK +
-                      #   latest.json into the /apk bind mount
+                      #   verifies the pinned APK signer, publishes the phone APK
+                      #   (+ the optional TV APK) + latest.json into the /apk
+                      #   bind mount
   vps-refresh-screenshots.sh # Runs ON the VPS as `slovo` (sandboxed unit): polls the mobile repo
                       #   git tree, syncs screenshots + manifest.json into the
                       #   /screenshots bind mount
@@ -196,6 +197,21 @@ docker run --rm -p 8080:8080 slovo-propovedi-landing
   exits 0 early without re-downloading the ~30MB archive. A notes-only release
   (mobile OTA-only mode, no APK asset) also exits 0 with a clear log line —
   nothing to refresh, and it must not fall through to an older mirror release.
+- The refresh script also publishes the **optional Android TV build**: when the
+  release carries a second asset `slovo-propovedi-tv-vX.Y.Z.zip`, it goes
+  through the same download path, zip-bomb bounds and pinned-signer check
+  (`fetch_verified_apk` is shared by both assets) and lands as
+  `slovo-propovedi-tv-vX.Y.Z.apk`; `latest.json` gains
+  `tv: {filename, downloadUrl, size, sha256}`. No TV asset in the release means
+  no `tv` field (phone flow unchanged, and the landing serves the regular APK
+  to TV visitors). A present-but-invalid TV archive fails the whole refresh —
+  a half-release (phone updated, TV missing) is never published. The no-op
+  early gate and the sha256 deep check both verify the TV half of the served
+  state, so a release that starts shipping TV archives refreshes even when the
+  phone version is already current. Old files are pruned per family
+  (`slovo-propovedi-v*.apk` / `slovo-propovedi-tv-v*.apk`) — a mixed `sort -V`
+  would delete the current phone APK. Until the mobile workflow attaches the TV
+  archive this path is a no-op.
 - `scripts/vps-refresh-screenshots.sh` runs on the VPS as the `slovo` user in a
   sandboxed unit, twice daily via `slovo-landing-refresh-shots.timer` (same
   cadence). It polls the mobile repo git tree (Forgejo → Codeberg → GitHub; all
@@ -323,7 +339,13 @@ Conventional commits (enforced by `.husky/commit-msg`):
    `application/octet-stream`.
 4. **`latest.json` is produced server-side** (not in this repo). The UI is built
    against its contract: `version`, `filename`, `size`, `sha256`, `date`,
-   `downloadUrl`, `sourceUrl`.
+   `downloadUrl`, `sourceUrl`, plus the optional `tv` object
+   (`filename`, `downloadUrl`, `size`, `sha256`) that appears only when the
+   release published the Android TV build. `main.js` validates it with the same
+   regex family as the phone fields; absent `tv` is the pre-TV state (TV
+   visitors get the regular APK), present-but-malformed fails closed. The hero
+   CTA is three-way: Android TV → TV APK + TV icon + «Скачать APK для Android
+   TV», other Android → phone APK + Android logo, non-Android → web version.
 5. **nginx `add_header` is not inherited** into a location that defines its own
    `add_header` — the security headers (incl. CSP) are repeated in every such
    location and must stay byte-identical (validate.mjs enforces this).
