@@ -5,6 +5,34 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.10.0] - 2026-12-14
+
+### Added
+
+- Serve apk metadata cross-origin to the web app
+- Show all platform alternatives in the landing alt line
+- Conditional tv download on the landing page
+- Publish tv apk from mobile releases on the vps
+- Live run link in remote job (port from mobile)
+- Sync push mirrors before dispatch
+- Run Renovate on GitHub-hosted runners
+- Run checks on GitHub-hosted runners with local fallback
+
+### Fixed
+
+- Restrict apk metadata cors to the web app origin
+
+### Maintenance
+
+- Correct tv prune rationale and document tv asset recovery
+- Bump forgejo runner to ubuntu-26.04
+- Run full verification once as a dedicated final task
+- Drop push_mirrors-sync step
+- Extend CI wait window for hosted runner queue
+- Fix workflow tool
+- Use real MCP names in researcher example
+- Remove dead exa/kagi MCP references
+
 ## [0.9.5] - 2026-11-04
 
 ### Maintenance
@@ -166,6 +194,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Dockerfile (nginx:alpine) with read-only `/apk` bind-mount placeholder and healthcheck
 - Version bump script (`bump-version.mjs`) and QR regeneration script (`generate-qr.mjs`)
 
+[0.10.0]: https://git.lightnode.ru/Slovo_Propovedi/slovo-propovedi-landing/src/tag/v0.10.0
 [0.9.5]: https://git.lightnode.ru/Slovo_Propovedi/slovo-propovedi-landing/src/tag/v0.9.5
 [0.9.4]: https://git.lightnode.ru/Slovo_Propovedi/slovo-propovedi-landing/src/tag/v0.9.4
 [0.9.3]: https://git.lightnode.ru/Slovo_Propovedi/slovo-propovedi-landing/src/tag/v0.9.3
