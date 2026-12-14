@@ -18,6 +18,14 @@ set -euo pipefail
 # pipeline's OTA-only mode: no APK asset at all) exits 0 with a log line — there
 # is nothing to refresh, and falling through to a mirror would serve an OLDER
 # release as "latest".
+#
+# A release MAY carry a second asset, `slovo-propovedi-tv-vX.Y.Z.zip` (the
+# Android TV build). When present it is fetched from the same source, run
+# through the same archive bounds and pinned-signer check, and published as
+# `slovo-propovedi-tv-vX.Y.Z.apk`; latest.json then gains a `tv` object. When
+# absent the phone flow is unchanged and latest.json has no `tv` field — the
+# landing then serves the regular APK to TV visitors too. Until the mobile
+# release workflow starts attaching the TV archive this is a no-op path.
 # =============================================================================
 
 # --- Env file ---
@@ -121,6 +129,14 @@ REPOSITORY_API="$REPOSITORY_URL/api/v1/repos/$REPOSITORY_OWNER/$MOBILE_REPOSITOR
 CODEBERG_API="$CODEBERG_ORIGIN/api/v1/repos/$CODEBERG_ORG/$MOBILE_REPOSITORY_NAME/releases/latest"
 GITHUB_API="https://api.github.com/repos/$GITHUB_ORG/$MOBILE_REPOSITORY_NAME/releases/latest"
 
+# jq filters selecting the two zip assets of a release. Names (not URLs) are
+# matched so a mirrored host cannot smuggle a differently-shaped asset in: the
+# phone asset is `slovo-propovedi-v<version>.zip`, the optional TV asset is
+# `slovo-propovedi-tv-v<version>.zip`. They cannot overlap (`v` vs `tv` follows
+# the `slovo-propovedi-` prefix).
+PHONE_ZIP_SELECT='.assets[] | select(.name | test("^slovo-propovedi-v[0-9][^/]*\\.zip$"))'
+TV_ZIP_SELECT='.assets[] | select(.name | test("^slovo-propovedi-tv-v[0-9][^/]*\\.zip$"))'
+
 # https only, including every redirect, and an explicit User-Agent: GitHub's
 # API requires one, and Codeberg rejects some browser-like agents that a
 # local ~/.curlrc might inject.
@@ -168,10 +184,111 @@ verify_apk_signature() {
   esac
 }
 
+# =============================================================================
+# fetch_verified_apk <name> <kind> <asset_name> <asset_url> <asset_size>
+#   Downloads ONE release zip over https, enforces the downloaded size and the
+#   zip-bomb bounds, extracts it into a fresh per-kind dir (zip-slip safe),
+#   locates exactly one APK and verifies its signing certificate. Shared by the
+#   phone and TV assets so both get identical bounds and signature pinning.
+#   On success sets VERIFIED_APK_FILE and returns 0; logs why and returns
+#   non-zero on any violation.
+# =============================================================================
+fetch_verified_apk() {
+  local name="$1" kind="$2" asset_name="$3" asset_url="$4" asset_size="$5"
+  local download_file="$WORKDIR/$kind.zip"
+  local exdir="$WORKDIR/extract-$kind"
+
+  # --- download + verify size ---
+  echo "  [$name] downloading $kind archive $asset_name..."
+  if ! curl -fsSL "${CURL_PROTO[@]}" --max-time "$TIMEOUT" -o "$download_file" --url "$asset_url" 2>/dev/null; then
+    echo "  [$name] $kind download failed"
+    return 1
+  fi
+  if [ -n "$asset_size" ]; then
+    local actual_size
+    actual_size="$(stat -c %s "$download_file")"
+    if [ "$actual_size" -ne "$asset_size" ]; then
+      echo "  [$name] $kind size mismatch: got $actual_size, expected $asset_size"
+      return 1
+    fi
+  fi
+
+  # --- zip-bomb guard: bound entry count and total uncompressed size ---
+  local zip_listing zip_bytes zip_entries
+  if ! zip_listing="$(unzip -l "$download_file" 2>/dev/null | tail -n 1)"; then
+    echo "  [$name] cannot list $kind archive"
+    return 1
+  fi
+  zip_bytes="$(printf '%s' "$zip_listing" | awk '{print $1}')"
+  zip_entries="$(printf '%s' "$zip_listing" | awk '{print $2}')"
+  if ! [[ "$zip_bytes" =~ ^[0-9]+$ && "$zip_entries" =~ ^[0-9]+$ ]] \
+     || [ "$zip_bytes" -gt "$MAX_UNZIPPED_BYTES" ] || [ "$zip_entries" -gt "$MAX_ZIP_ENTRIES" ]; then
+    echo "  [$name] $kind archive too large or malformed ($zip_entries entries, $zip_bytes bytes)"
+    return 1
+  fi
+
+  # --- unzip into empty subdir (zip-slip safe) ---
+  # Fresh dir per asset kind: a previous attempt may have failed AFTER
+  # extracting (e.g. a rejected signature), and reusing its dir would make
+  # unzip prompt.
+  rm -rf "$exdir"
+  mkdir -p "$exdir"
+  if ! unzip -q "$download_file" -d "$exdir" < /dev/null; then
+    echo "  [$name] $kind unzip failed"
+    return 1
+  fi
+
+  # --- locate exactly one APK (spaces handled) ---
+  local apk_file=""
+  while IFS= read -r -d '' f; do
+    if [ -n "$apk_file" ]; then
+      echo "  [$name] multiple .apk files found in $kind archive"
+      return 1
+    fi
+    apk_file="$f"
+  done < <(find "$exdir" -type f -name '*.apk' -print0)
+
+  if [ -z "$apk_file" ]; then
+    echo "  [$name] no .apk file found in $kind archive"
+    return 1
+  fi
+
+  # --- signing certificate must be the pinned release key ---
+  if ! verify_apk_signature "$apk_file"; then
+    echo "  [$name] $kind APK signature check FAILED — not signed with the pinned release certificate; refusing to serve it"
+    return 1
+  fi
+
+  VERIFIED_APK_FILE="$apk_file"
+  return 0
+}
+
 # --- Global state set by a successful source ---
 RELEASE_VERSION=""
 RELEASE_HTML_URL=""
 APK_SOURCE_FILE=""
+TV_AVAILABLE=0
+TV_SOURCE_FILE=""
+VERIFIED_APK_FILE=""
+
+# =============================================================================
+# served_tv_matches <version> <tv_count>
+#   Does the already-served state carry exactly the TV artifact a refresh for
+#   this release would produce? `tv_count` is the number of TV zip assets in
+#   the release (0 or 1). latest.json without a `tv` field matches only a
+#   release without a TV asset; otherwise the tv file must be the published
+#   one for this version AND still on disk — a stale/missing tv entry must not
+#   short-circuit the refresh.
+# =============================================================================
+served_tv_matches() {
+  local version="$1" tv_count="$2" served
+  served="$(jq -r '.tv.filename // empty' "$APK_DIR/latest.json" 2>/dev/null || true)"
+  if [ "$tv_count" -eq 0 ]; then
+    [ -z "$served" ]
+    return
+  fi
+  [ "$served" = "slovo-propovedi-tv-v$version.apk" ] && [ -f "$APK_DIR/$served" ]
+}
 
 # =============================================================================
 # process_source <name> <api> <auth_header> <extra_header>
@@ -234,7 +351,7 @@ process_source() {
     return 1
   fi
 
-  count="$(jq '[.assets[] | select(.name | test("^slovo-propovedi-v[0-9][^/]*\\.zip$"))] | length' "$json_file")" || {
+  count="$(jq "[$PHONE_ZIP_SELECT] | length" "$json_file")" || {
     echo "  [$name] could not inspect assets"
     rm -f "$json_file"
     return 1
@@ -252,10 +369,30 @@ process_source() {
     return 1
   fi
 
-  asset_name="$(jq -r '[.assets[] | select(.name | test("^slovo-propovedi-v[0-9][^/]*\\.zip$"))][0].name' "$json_file")"
-  asset_url="$(jq -r '[.assets[] | select(.name | test("^slovo-propovedi-v[0-9][^/]*\\.zip$"))][0].browser_download_url' "$json_file")"
-  asset_size="$(jq -r '[.assets[] | select(.name | test("^slovo-propovedi-v[0-9][^/]*\\.zip$"))][0].size // empty' "$json_file")"
+  asset_name="$(jq -r "[$PHONE_ZIP_SELECT][0].name" "$json_file")"
+  asset_url="$(jq -r "[$PHONE_ZIP_SELECT][0].browser_download_url" "$json_file")"
+  asset_size="$(jq -r "[$PHONE_ZIP_SELECT][0].size // empty" "$json_file")"
   html_url="$(jq -r '.html_url // empty' "$json_file")"
+
+  # --- optional TV asset of the same release ---
+  # 0 = not attached yet (the mobile workflow starts shipping it later), 1 =
+  # exactly one. More than one is ambiguous and never guessed.
+  local tv_count tv_asset_name="" tv_asset_url="" tv_asset_size=""
+  tv_count="$(jq "[$TV_ZIP_SELECT] | length" "$json_file")" || {
+    echo "  [$name] could not inspect TV assets"
+    rm -f "$json_file"
+    return 1
+  }
+  if [ "$tv_count" -gt 1 ]; then
+    echo "  [$name] expected at most one TV zip asset, found $tv_count"
+    rm -f "$json_file"
+    return 1
+  fi
+  if [ "$tv_count" -eq 1 ]; then
+    tv_asset_name="$(jq -r "[$TV_ZIP_SELECT][0].name" "$json_file")"
+    tv_asset_url="$(jq -r "[$TV_ZIP_SELECT][0].browser_download_url" "$json_file")"
+    tv_asset_size="$(jq -r "[$TV_ZIP_SELECT][0].size // empty" "$json_file")"
+  fi
   rm -f "$json_file"
 
   local version="${tag#v}"
@@ -263,91 +400,61 @@ process_source() {
   # --- early no-op: already serving this version? ---
   # Mobile releases are tag-driven: a given version is published exactly once
   # and never re-published, so version equality alone proves the served APK is
-  # the latest. (The post-download sha256 deep check below still catches the
-  # case where versions differ but content is identical, avoiding republish
-  # churn.) This avoids re-downloading the ~30MB zip on every timer run.
+  # the latest. The TV half of the check matters once the mobile workflow
+  # attaches TV archives: a served phone APK without the matching `tv` entry
+  # (or with a stale one) is NOT up to date, so the refresh must not exit here.
+  # (The post-download sha256 deep check below still catches the case where
+  # versions differ but content is identical, avoiding republish churn.) This
+  # avoids re-downloading the ~30MB archive on every timer run.
   local current_version
   current_version="$(jq -r '.version // empty' "$APK_DIR/latest.json" 2>/dev/null || true)"
   if [ -n "$current_version" ] && [ "$current_version" = "$version" ] \
-     && [ -f "$APK_DIR/slovo-propovedi-v$version.apk" ]; then
+     && [ -f "$APK_DIR/slovo-propovedi-v$version.apk" ] \
+     && served_tv_matches "$version" "$tv_count"; then
     echo ">> Up to date (v$version already served); nothing to do"
     exit 0
   fi
 
-  # The asset URL comes from remote JSON: accept https only, and pass it via
+  # The asset URLs come from remote JSON: accept https only, and pass them via
   # --url so a value starting with `-` can never be parsed as a curl option.
   if ! printf '%s' "$asset_url" | grep -Eq '^https://[^[:space:]]+$'; then
     echo "  [$name] asset URL is not https: '$asset_url'"
     return 1
   fi
-
-  # --- download + verify size ---
-  local download_file="$WORKDIR/release.zip"
-  echo "  [$name] downloading $asset_name..."
-  if ! curl -fsSL "${CURL_PROTO[@]}" --max-time "$TIMEOUT" -o "$download_file" --url "$asset_url" 2>/dev/null; then
-    echo "  [$name] download failed"
+  if [ "$tv_count" -eq 1 ] && ! printf '%s' "$tv_asset_url" | grep -Eq '^https://[^[:space:]]+$'; then
+    echo "  [$name] TV asset URL is not https: '$tv_asset_url'"
     return 1
   fi
-  if [ -n "$asset_size" ]; then
-    local actual_size
-    actual_size="$(stat -c %s "$download_file")"
-    if [ "$actual_size" -ne "$asset_size" ]; then
-      echo "  [$name] size mismatch: got $actual_size, expected $asset_size"
+
+  # --- phone APK: download, bounds, signer ---
+  if ! fetch_verified_apk "$name" phone "$asset_name" "$asset_url" "$asset_size"; then
+    return 1
+  fi
+  local phone_apk="$VERIFIED_APK_FILE"
+
+  # --- TV APK (optional): identical bounds and the same pinned signer ---
+  # A present-but-invalid TV archive fails the source instead of publishing a
+  # half-release (phone updated, TV missing or mismatched).
+  TV_AVAILABLE=0
+  TV_SOURCE_FILE=""
+  if [ "$tv_count" -eq 1 ]; then
+    if ! fetch_verified_apk "$name" tv "$tv_asset_name" "$tv_asset_url" "$tv_asset_size"; then
+      echo "  [$name] TV APK rejected — refusing to publish a partial release"
       return 1
     fi
-  fi
-
-  # --- zip-bomb guard: bound entry count and total uncompressed size ---
-  local zip_listing zip_bytes zip_entries
-  if ! zip_listing="$(unzip -l "$download_file" 2>/dev/null | tail -n 1)"; then
-    echo "  [$name] cannot list archive"
-    return 1
-  fi
-  zip_bytes="$(printf '%s' "$zip_listing" | awk '{print $1}')"
-  zip_entries="$(printf '%s' "$zip_listing" | awk '{print $2}')"
-  if ! [[ "$zip_bytes" =~ ^[0-9]+$ && "$zip_entries" =~ ^[0-9]+$ ]] \
-     || [ "$zip_bytes" -gt "$MAX_UNZIPPED_BYTES" ] || [ "$zip_entries" -gt "$MAX_ZIP_ENTRIES" ]; then
-    echo "  [$name] archive too large or malformed ($zip_entries entries, $zip_bytes bytes)"
-    return 1
-  fi
-
-  # --- unzip into empty subdir (zip-slip safe) ---
-  # Fresh dir per source: a previous source may have failed AFTER extracting
-  # (e.g. a rejected signature), and reusing its dir would make unzip prompt.
-  local exdir="$WORKDIR/extract"
-  rm -rf "$exdir"
-  mkdir -p "$exdir"
-  if ! unzip -q "$download_file" -d "$exdir" < /dev/null; then
-    echo "  [$name] unzip failed"
-    return 1
-  fi
-
-  # --- locate exactly one APK (spaces handled) ---
-  local apk_file=""
-  while IFS= read -r -d '' f; do
-    if [ -n "$apk_file" ]; then
-      echo "  [$name] multiple .apk files found in archive"
-      return 1
-    fi
-    apk_file="$f"
-  done < <(find "$exdir" -type f -name '*.apk' -print0)
-
-  if [ -z "$apk_file" ]; then
-    echo "  [$name] no .apk file found in archive"
-    return 1
-  fi
-
-  # --- signing certificate must be the pinned release key ---
-  if ! verify_apk_signature "$apk_file"; then
-    echo "  [$name] APK signature check FAILED — not signed with the pinned release certificate; refusing to serve it"
-    return 1
+    TV_AVAILABLE=1
+    TV_SOURCE_FILE="$VERIFIED_APK_FILE"
   fi
 
   # --- success ---
   RELEASE_VERSION="$version"
   RELEASE_HTML_URL="$html_url"
-  APK_SOURCE_FILE="$apk_file"
-  echo "  [$name] OK: v$version ($asset_name)"
+  APK_SOURCE_FILE="$phone_apk"
+  if [ "$tv_count" -eq 1 ]; then
+    echo "  [$name] OK: v$version ($asset_name + $tv_asset_name)"
+  else
+    echo "  [$name] OK: v$version ($asset_name)"
+  fi
   return 0
 }
 
@@ -391,11 +498,18 @@ fi
 # --- SHA-256 deep check (versions differ but content may be identical) ---
 echo ">> Verifying SHA-256..."
 SHA256="$(sha256sum "$APK_SOURCE_FILE" | awk '{print $1}')"
+TV_SHA256=""
+if [ "$TV_AVAILABLE" -eq 1 ]; then
+  TV_SHA256="$(sha256sum "$TV_SOURCE_FILE" | awk '{print $1}')"
+fi
 
 existing_sha="$(jq -r '.sha256 // empty' "$APK_DIR/latest.json" 2>/dev/null || true)"
 existing_file="$(jq -r '.filename // empty' "$APK_DIR/latest.json" 2>/dev/null || true)"
+# Content equality alone is not enough: the TV half of the served state must
+# match this release too, otherwise republish (latest.json gains/loses `tv`).
 if [ -n "$existing_sha" ] && [ "$existing_sha" = "$SHA256" ] \
-   && [ -n "$existing_file" ] && [ -f "$APK_DIR/$existing_file" ]; then
+   && [ -n "$existing_file" ] && [ -f "$APK_DIR/$existing_file" ] \
+   && served_tv_matches "$RELEASE_VERSION" "$TV_AVAILABLE"; then
   echo ">> Up to date (sha256 $SHA256 already served); nothing to do"
   exit 0
 fi
@@ -407,9 +521,31 @@ cp "$APK_SOURCE_FILE" "$APK_DIR/.tmp-$$.apk"
 mv -f "$APK_DIR/.tmp-$$.apk" "$APK_DIR/$target_name"
 chmod 0644 "$APK_DIR/$target_name"
 
+# The TV APK is published next to the phone APK under its own version-derived
+# name, so `/apk/slovo-propovedi-tv-vX.Y.Z.apk` is immutable and cacheable.
+tv_target_name=""
+if [ "$TV_AVAILABLE" -eq 1 ]; then
+  tv_target_name="slovo-propovedi-tv-v$RELEASE_VERSION.apk"
+  cp "$TV_SOURCE_FILE" "$APK_DIR/.tmp-$$-tv.apk"
+  mv -f "$APK_DIR/.tmp-$$-tv.apk" "$APK_DIR/$tv_target_name"
+  chmod 0644 "$APK_DIR/$tv_target_name"
+fi
+
 # --- Write latest.json atomically ---
 size="$(stat -c %s "$APK_DIR/$target_name")"
 date="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+# The optional `tv` object appears only when this release published a TV
+# build; `null` removes a stale entry left by an older, TV-enabled release.
+tv_json="null"
+if [ "$TV_AVAILABLE" -eq 1 ]; then
+  tv_size="$(stat -c %s "$APK_DIR/$tv_target_name")"
+  tv_json="$(jq -n \
+    --arg filename "$tv_target_name" \
+    --argjson size "$tv_size" \
+    --arg sha256 "$TV_SHA256" \
+    --arg downloadUrl "/apk/$tv_target_name" \
+    '{filename: $filename, downloadUrl: $downloadUrl, size: $size, sha256: $sha256}')"
+fi
 jq -n \
   --arg version "$RELEASE_VERSION" \
   --arg filename "$target_name" \
@@ -418,16 +554,23 @@ jq -n \
   --arg date "$date" \
   --arg downloadUrl "/apk/$target_name" \
   --arg sourceUrl "$RELEASE_HTML_URL" \
-  '{version: $version, filename: $filename, size: $size, sha256: $sha256, date: $date, downloadUrl: $downloadUrl, sourceUrl: $sourceUrl}' \
+  --argjson tv "$tv_json" \
+  '{version: $version, filename: $filename, size: $size, sha256: $sha256, date: $date, downloadUrl: $downloadUrl, sourceUrl: $sourceUrl}
+   + (if $tv == null then {} else {tv: $tv} end)' \
   > "$APK_DIR/.tmp-latest.json"
 mv -f "$APK_DIR/.tmp-latest.json" "$APK_DIR/latest.json"
 chmod 0644 "$APK_DIR/latest.json"
 
 # --- Cleanup old versions (only after full success) ---
 echo ">> Pruning old versions (keeping newest $KEEP_VERSIONS)..."
-# shellcheck disable=SC2012 # filenames are script-controlled (slovo-propovedi-vX.Y.Z.apk); ls|sort -V is the version-sort idiom
-mapfile -t to_delete < <(ls "$APK_DIR"/*.apk 2>/dev/null | sort -V | head -n -"$KEEP_VERSIONS")
-for f in "${to_delete[@]}"; do
+# Two families, pruned independently: a mixed `slovo-propovedi-*` glob would
+# sort the `tv` files before the phone files of the same version and delete
+# the CURRENT phone APK (`head -n -3` keeps the tail).
+# shellcheck disable=SC2012 # filenames are script-controlled; ls|sort -V is the version-sort idiom
+mapfile -t to_delete < <(ls "$APK_DIR"/slovo-propovedi-v*.apk 2>/dev/null | sort -V | head -n -"$KEEP_VERSIONS")
+# shellcheck disable=SC2012 # same idiom for the TV family
+mapfile -t to_delete_tv < <(ls "$APK_DIR"/slovo-propovedi-tv-v*.apk 2>/dev/null | sort -V | head -n -"$KEEP_VERSIONS")
+for f in "${to_delete[@]}" "${to_delete_tv[@]}"; do
   rm -f "$f"
   echo "  removed ${f##*/}"
 done
