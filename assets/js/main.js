@@ -228,6 +228,7 @@ const IS_TV = IS_ANDROID && TV_UA_RE.test(navigator.userAgent)
 
 const APK_LABEL = 'Скачать APK'
 const TV_APK_LABEL = 'Скачать APK для Android TV'
+const ALT_APK_LABEL = 'Скачайте APK'
 const ALT_LEAD_DESKTOP = 'Хотите установить приложение на Android?'
 const ALT_LEAD_ANDROID = 'Также доступно:'
 const ALT_WEB = { label: 'Открыть веб-версию', href: '/web', external: true }
@@ -272,8 +273,8 @@ function altAlternatives(release) {
   } else {
     // The CTA is the web version, so both APK builds are alternatives.
     alternatives.push(release
-      ? altApk('Скачайте APK', release)
-      : { label: 'Скачайте APK', href: resolvedReleasesUrl, download: '' })
+      ? altApk(ALT_APK_LABEL, release)
+      : { label: ALT_APK_LABEL, href: resolvedReleasesUrl, download: '' })
     if (tv) alternatives.push(altApk('APK для Android TV', tv))
   }
   return alternatives
