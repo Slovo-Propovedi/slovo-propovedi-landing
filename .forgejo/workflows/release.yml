@@ -267,6 +267,8 @@ jobs:
               BACKOFF=$((ATTEMPT * 30))
               echo "Image push attempt $ATTEMPT/3 failed (exit $PUSH_STATUS), retrying in ${BACKOFF}s"
               sleep "$BACKOFF"
+            else
+              echo "Image push attempt $ATTEMPT/3 failed (exit $PUSH_STATUS), giving up"
             fi
           done
           if [ "$PUSH_STATUS" -ne 0 ]; then
