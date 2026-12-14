@@ -205,13 +205,20 @@ docker run --rm -p 8080:8080 slovo-propovedi-landing
   `tv: {filename, downloadUrl, size, sha256}`. No TV asset in the release means
   no `tv` field (phone flow unchanged, and the landing serves the regular APK
   to TV visitors). A present-but-invalid TV archive fails the whole refresh —
-  a half-release (phone updated, TV missing) is never published. The no-op
+  a half-release (phone updated, TV missing) is never published. Recovery is
+  release-side: delete the offending TV asset from the release (or wait for
+  the next release); the next timer run publishes the phone APK and drops
+  `tv` from `latest.json` automatically, while visitors keep the previously
+  verified APK. The no-op
   early gate and the sha256 deep check both verify the TV half of the served
   state, so a release that starts shipping TV archives refreshes even when the
   phone version is already current. Old files are pruned per family
-  (`slovo-propovedi-v*.apk` / `slovo-propovedi-tv-v*.apk`) — a mixed `sort -V`
-  would delete the current phone APK. Until the mobile workflow attaches the TV
-  archive this path is a no-op.
+  (`slovo-propovedi-v*.apk` / `slovo-propovedi-tv-v*.apk`): a mixed glob would
+  be harmless for the phone build — under `sort -V` every `tv` name sorts
+  before every phone name (`t` < `v`, decided before any digit run), so the
+  kept tail is always pure phone — but it would retain zero TV builds (all TV
+  files prune from the front while stale phone files survive). Until the
+  mobile workflow attaches the TV archive this path is a no-op.
 - `scripts/vps-refresh-screenshots.sh` runs on the VPS as the `slovo` user in a
   sandboxed unit, twice daily via `slovo-landing-refresh-shots.timer` (same
   cadence). It polls the mobile repo git tree (Forgejo → Codeberg → GitHub; all

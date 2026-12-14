@@ -563,9 +563,12 @@ chmod 0644 "$APK_DIR/latest.json"
 
 # --- Cleanup old versions (only after full success) ---
 echo ">> Pruning old versions (keeping newest $KEEP_VERSIONS)..."
-# Two families, pruned independently: a mixed `slovo-propovedi-*` glob would
-# sort the `tv` files before the phone files of the same version and delete
-# the CURRENT phone APK (`head -n -3` keeps the tail).
+# Two families, pruned independently. Under a mixed `slovo-propovedi-*` glob,
+# `sort -V` places every tv name before every phone name (first differing
+# character `t` < `v`, decided before any digit run), so the `head -n -3` tail
+# is always pure phone and the current phone APK would survive — but every tv
+# file would fall into the deleted head: zero TV retention while stale phone
+# files survive.
 # shellcheck disable=SC2012 # filenames are script-controlled; ls|sort -V is the version-sort idiom
 mapfile -t to_delete < <(ls "$APK_DIR"/slovo-propovedi-v*.apk 2>/dev/null | sort -V | head -n -"$KEEP_VERSIONS")
 # shellcheck disable=SC2012 # same idiom for the TV family
