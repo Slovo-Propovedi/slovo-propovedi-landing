@@ -124,8 +124,18 @@
             </a>
           </div>
           <p class="hero-alt reveal" data-reveal>
-            <span id="alt-lead">Не хотите скачивать APK?</span>
-            <a id="alt-link" href="/web" target="_blank" rel="noopener">Откройте веб-версию</a>
+            <span id="alt-lead">Также доступно:</span>
+            <span id="alt-links">
+              <!-- Static no-JS variant = Android phone case (like the CTA above).
+                   The TV APK filename is only known from latest.json, so the
+                   static TV link falls back to the releases page; main.js
+                   replaces the whole container with the platform-accurate
+                   alternatives and drops this link when the release ships no
+                   TV build. -->
+              <a href="__REPOSITORY_URL__/__REPOSITORY_OWNER__/__MOBILE_REPOSITORY_NAME__/releases" download>Скачать APK для Android TV</a>
+              <span class="alt-sep" aria-hidden="true">·</span>
+              <a href="/web" target="_blank" rel="noopener">Открыть веб-версию</a>
+            </span>
           </p>
           <p class="hero-note reveal" data-reveal id="download-note" hidden></p>
           <p class="hero-source reveal" data-reveal>

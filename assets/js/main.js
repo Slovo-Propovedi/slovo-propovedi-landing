@@ -2,7 +2,8 @@
    Vanilla JS, no frameworks. Populates download metadata from /apk/latest.json
    and adjusts the hero CTA for the visitor's platform: Android TV visitors get
    the TV APK, other Android visitors the phone APK; iOS and desktop visitors
-   get the web-app link. */
+   get the web-app link. The alt line under the CTA lists the remaining
+   platform-appropriate alternatives. */
 
 'use strict'
 
@@ -150,14 +151,20 @@ function renderRelease(release) {
   sha.title = artifact.sha256
 
   // On Android the primary button is the APK download; on iOS/desktop the
-  // alt-line link below the button carries the APK link instead.
-  const apkLink = IS_ANDROID ? $('download-btn') : $('alt-link')
-  apkLink.href = artifact.downloadUrl
-  apkLink.setAttribute('download', artifact.filename)
+  // alt-line below the button carries the APK links instead.
+  if (IS_ANDROID) {
+    const cta = $('download-btn')
+    cta.href = artifact.downloadUrl
+    cta.setAttribute('download', artifact.filename)
 
-  // Now that the artifact is known, settle the Android CTA: the TV variant
-  // only when the TV build is actually being served.
-  if (IS_ANDROID) applyAndroidCtaVariant(Boolean(IS_TV && release.tv))
+    // Now that the artifact is known, settle the Android CTA: the TV variant
+    // only when the TV build is actually being served.
+    applyAndroidCtaVariant(Boolean(IS_TV && release.tv))
+  }
+
+  // Alt line: every alternative that is NOT the artifact the CTA serves; the
+  // TV build is offered only once latest.json confirms it.
+  renderAltLine(release)
 
   // SHA copy is only meaningful once real metadata is rendered.
   $('sha-copy').disabled = false
@@ -221,6 +228,9 @@ const IS_TV = IS_ANDROID && TV_UA_RE.test(navigator.userAgent)
 
 const APK_LABEL = 'Скачать APK'
 const TV_APK_LABEL = 'Скачать APK для Android TV'
+const ALT_LEAD_DESKTOP = 'Хотите установить приложение на Android?'
+const ALT_LEAD_ANDROID = 'Также доступно:'
+const ALT_WEB = { label: 'Открыть веб-версию', href: '/web', external: true }
 
 /* --- Android CTA variant: label + icon match the artifact the button serves ---
    `hidden` is toggled with toggleAttribute (not the .hidden property): as an
@@ -233,10 +243,78 @@ function applyAndroidCtaVariant(useTv) {
   $('icon-tv').toggleAttribute('hidden', !useTv)
 }
 
-/* --- Platform-aware CTA: swap button & alt-line for non-Android visitors --- */
+/* --- Alt line: all platform-appropriate alternatives, CTA-deduplicated ---
+   An alternative never repeats the artifact the CTA already serves, so each
+   case reduces to the spec matrix (tv = latest.json `tv`, null while absent):
+
+     desktop (CTA = web)  → «Скачайте APK» + tv ? «APK для Android TV» : —
+     TV      (CTA = tv ? tv APK : phone APK) → tv ? «Скачать APK для телефона» : — + web
+     phone   (CTA = phone APK) → tv ? «Скачать APK для Android TV» : — + web
+
+   Before metadata arrives (and if the fetch fails entirely) the line degrades
+   like the CTA: the desktop APK alternative keeps the releases-page fallback,
+   and on Android the unconfirmed TV/phone alternative is simply not shown.
+   Rebuilt with createElement/textContent only; the «·» separators (main.css)
+   are aria-hidden — the links alone carry the meaning. */
+const altApk = (label, artifact) => ({ label, href: artifact.downloadUrl, download: artifact.filename })
+
+function altAlternatives(release) {
+  const tv = release ? release.tv : null
+  const alternatives = []
+  if (IS_TV) {
+    // The CTA serves the phone APK when no TV build exists, so the phone
+    // alternative is only offered once the TV build is confirmed.
+    if (tv) alternatives.push(altApk('Скачать APK для телефона', release))
+    alternatives.push(ALT_WEB)
+  } else if (IS_ANDROID) {
+    if (tv) alternatives.push(altApk(TV_APK_LABEL, tv))
+    alternatives.push(ALT_WEB)
+  } else {
+    // The CTA is the web version, so both APK builds are alternatives.
+    alternatives.push(release
+      ? altApk('Скачайте APK', release)
+      : { label: 'Скачайте APK', href: resolvedReleasesUrl, download: '' })
+    if (tv) alternatives.push(altApk('APK для Android TV', tv))
+  }
+  return alternatives
+}
+
+function renderAltLine(release) {
+  const lead = $('alt-lead')
+  const container = $('alt-links')
+  if (!lead || !container) return
+
+  lead.textContent = IS_ANDROID ? ALT_LEAD_ANDROID : ALT_LEAD_DESKTOP
+  // Replacing the whole container also drops the static no-JS variant.
+  container.textContent = ''
+  altAlternatives(release).forEach(function (alt, index) {
+    if (index > 0) {
+      const sep = document.createElement('span')
+      sep.className = 'alt-sep'
+      sep.setAttribute('aria-hidden', 'true')
+      sep.textContent = '·'
+      container.appendChild(sep)
+    }
+    const link = document.createElement('a')
+    link.href = alt.href
+    link.textContent = alt.label
+    if (alt.download) link.setAttribute('download', alt.download)
+    if (alt.external) {
+      link.target = '_blank'
+      link.rel = 'noopener'
+    }
+    container.appendChild(link)
+  })
+}
+
+/* --- Platform-aware CTA: swap button & alt-line for the visitor's platform --- */
 function adjustCtaForPlatform() {
+  // Conservative pre-metadata alt line on every platform (see altAlternatives):
+  // the static no-JS markup is replaced before the first paint can rely on it.
+  renderAltLine(null)
+
   // Static HTML is the Android/no-JS variant: the APK link already points the
-  // right way, only the icon (and, on TV, the label) change here.
+  // right way, only the icon (and, on TV, the optimistic label) change here.
   if (IS_ANDROID) {
     applyAndroidCtaVariant(IS_TV)
     return
@@ -246,8 +324,6 @@ function adjustCtaForPlatform() {
   const btnLabel = $('download-btn-label')
   const iconDl = $('icon-download')
   const iconWeb = $('icon-web')
-  const altLead = $('alt-lead')
-  const altLink = $('alt-link')
 
   // Primary button → web-app link
   btn.href = '/web'
@@ -258,16 +334,6 @@ function adjustCtaForPlatform() {
   // toggleAttribute (not the .hidden property) — see applyAndroidCtaVariant.
   iconDl.toggleAttribute('hidden', true)
   iconWeb.toggleAttribute('hidden', false)
-
-  // Alt line → APK download (swapped roles)
-  altLead.textContent = 'Хотите установить приложение на Android?'
-  altLink.textContent = 'Скачайте APK'
-  // Safe fallback until latest.json loads; renderRelease overwrites with the
-  // real download URL.
-  altLink.href = resolvedReleasesUrl
-  altLink.setAttribute('download', '')
-  altLink.removeAttribute('target')
-  altLink.removeAttribute('rel')
 }
 
 /* --- Copy SHA-256 to clipboard with feedback --- */

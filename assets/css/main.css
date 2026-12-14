@@ -565,6 +565,12 @@ a:hover {
   text-decoration: underline;
 }
 
+/* «·» between the alt-line alternatives; inline flow so the line wraps
+   naturally between separator and link on narrow screens. */
+.alt-sep {
+  margin: 0 0.45em;
+}
+
 /* --- Hero side: metadata + QR (offset, grid-breaking) --- */
 
 .hero-side {

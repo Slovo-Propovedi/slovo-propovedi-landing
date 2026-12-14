@@ -346,6 +346,16 @@ Conventional commits (enforced by `.husky/commit-msg`):
    visitors get the regular APK), present-but-malformed fails closed. The hero
    CTA is three-way: Android TV → TV APK + TV icon + «Скачать APK для Android
    TV», other Android → phone APK + Android logo, non-Android → web version.
+   The alt line under the CTA lists the remaining alternatives without ever
+   duplicating the CTA artifact: desktop → «Скачайте APK» + «APK для Android
+   TV» (lead «Хотите установить приложение на Android?»), Android TV →
+   «Скачать APK для телефона» + web, other Android → «Скачать APK для Android
+   TV» + web (lead «Также доступно:»). A TV/phone alternative appears only
+   once `latest.json` confirms the `tv` field; until metadata loads (or if the
+   fetch fails) the line degrades like the CTA — the desktop APK alternative
+   keeps the releases-page fallback, Android shows just the web link. The
+   static no-JS markup is the Android-phone variant with the TV link pointing
+   at the releases page (`main.js` rebuilds the container for every platform).
 5. **nginx `add_header` is not inherited** into a location that defines its own
    `add_header` — the security headers (incl. CSP) are repeated in every such
    location and must stay byte-identical (validate.mjs enforces this).
