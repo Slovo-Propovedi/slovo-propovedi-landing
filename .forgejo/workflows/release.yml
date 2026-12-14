@@ -226,22 +226,46 @@ jobs:
           # multi-arch builds: the builder builds the one amd64 image the
           # deploy pulls. The build args bake the validated variables into
           # the static site at image build.
-          docker buildx build \
-            --builder "$BUILDX_BUILDER" \
-            --platform linux/amd64 \
-            --push \
-            --tag "$IMAGE_REF:$DEPLOY_TAG" \
-            --tag "$IMAGE_REF:latest" \
-            --build-arg WEB_HOSTNAME="$WEB_HOSTNAME" \
-            --build-arg LANDING_HOSTNAME="$LANDING_HOSTNAME" \
-            --build-arg DOCS_HOSTNAME="$DOCS_HOSTNAME" \
-            --build-arg REPOSITORY_URL="$REPOSITORY_URL" \
-            --build-arg REPOSITORY_OWNER="$REPOSITORY_OWNER" \
-            --build-arg MIRROR_CODEBERG_URL="$MIRROR_CODEBERG_URL" \
-            --build-arg MIRROR_GITHUB_URL="$MIRROR_GITHUB_URL" \
-            --build-arg MOBILE_REPOSITORY_NAME="$MOBILE_REPOSITORY_NAME" \
-            --build-arg OCI_IMAGE_SOURCE="${REPOSITORY_URL}/${GITHUB_REPOSITORY}" \
-            .
+          # The registry push can fail transiently (429 Too Many Requests
+          # on a cross-repo blob mount). Retry with backoff: layers are
+          # cached by the buildx container, so a re-run is cheap (cache
+          # hits, only the push is retried). `|| PUSH_STATUS=$?` captures
+          # the real exit code while keeping set -e active — an `if` whose
+          # condition fails without running a branch exits 0, so `$?`
+          # after it would already be lost.
+          PUSH_STATUS=0
+          for ATTEMPT in 1 2 3; do
+            echo "Image push attempt $ATTEMPT/3"
+            PUSH_STATUS=0
+            docker buildx build \
+              --builder "$BUILDX_BUILDER" \
+              --platform linux/amd64 \
+              --push \
+              --tag "$IMAGE_REF:$DEPLOY_TAG" \
+              --tag "$IMAGE_REF:latest" \
+              --build-arg WEB_HOSTNAME="$WEB_HOSTNAME" \
+              --build-arg LANDING_HOSTNAME="$LANDING_HOSTNAME" \
+              --build-arg DOCS_HOSTNAME="$DOCS_HOSTNAME" \
+              --build-arg REPOSITORY_URL="$REPOSITORY_URL" \
+              --build-arg REPOSITORY_OWNER="$REPOSITORY_OWNER" \
+              --build-arg MIRROR_CODEBERG_URL="$MIRROR_CODEBERG_URL" \
+              --build-arg MIRROR_GITHUB_URL="$MIRROR_GITHUB_URL" \
+              --build-arg MOBILE_REPOSITORY_NAME="$MOBILE_REPOSITORY_NAME" \
+              --build-arg OCI_IMAGE_SOURCE="${REPOSITORY_URL}/${GITHUB_REPOSITORY}" \
+              . || PUSH_STATUS=$?
+            if [ "$PUSH_STATUS" -eq 0 ]; then
+              break
+            fi
+            if [ "$ATTEMPT" -lt 3 ]; then
+              BACKOFF=$((ATTEMPT * 30))
+              echo "Image push attempt $ATTEMPT/3 failed (exit $PUSH_STATUS), retrying in ${BACKOFF}s"
+              sleep "$BACKOFF"
+            fi
+          done
+          if [ "$PUSH_STATUS" -ne 0 ]; then
+            echo "::error::Image push failed after 3 attempts (exit $PUSH_STATUS)"
+            exit "$PUSH_STATUS"
+          fi
 
       - name: Deploy to VPS
         env:
