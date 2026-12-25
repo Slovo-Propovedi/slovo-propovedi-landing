@@ -5,7 +5,7 @@ on:
 
 jobs:
   refresh:
-    runs-on: ubuntu-26.04
+    runs-on: ubuntu-latest
 
     steps:
       - name: Setup SSH
