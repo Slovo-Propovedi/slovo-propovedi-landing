@@ -208,16 +208,43 @@ async function resolveReleasesUrl() {
 
 /* --- Platform detection (once at boot, reused in renderRelease) ---
    Android TV is Android plus a TV device token; UA sniffing is the only signal
-   a static page has. Covered: Android TV UAs carrying "TV" as the device, Fire
-   TV models reported as AFT* with a digit (AFTMM, AFTM3, AFTV2, ...), Sony
-   Bravia, Chromecast / Google TV set-top boxes, and the TV Bro browser.
-   Limits: older Fire TV codes without a digit (AFTB, AFTM), a TV browser that
-   spoofs a plain phone UA, and compact tokens like `SmartTV` (no word boundary
-   before "TV") fall through to the phone APK; conversely, a phone UA that
+   a static page has. Covered: Android TV UAs carrying "TV" as the device
+   (wrapped or glued into AndroidTV), Fire TV model codes (AFTMM, AFTJM,
+   AFTKA, AFTV2, ...), Sony Bravia, Chromecast / Google TV set-top boxes,
+   SmartTV/MiTV/Mi Box vendor tokens, Nvidia Shield TV (SHIELD TV/Android — not
+   the phone-class SHIELD Tablet) and UAs that self-identify as "Projector".
+   Limits: a TV browser that spoofs a plain phone UA, and generic Android
+   projectors without a token of their own, still fall through to the phone APK
+   unless the visitor sets the manual target below; conversely, a phone UA that
    happens to carry one of these tokens would be served the TV build. */
 const IS_ANDROID = /android/i.test(navigator.userAgent)
-const TV_UA_RE = /\b(TV|AFT\w*\d|Bravia|Chromecast|Google\s?TV)\b/i
-const IS_TV = IS_ANDROID && TV_UA_RE.test(navigator.userAgent)
+const TV_UA_RE = /\b(TV|AFT\w*|Bravia|Chromecast|Google\s?TV|Android\s?TV|SmartTV|MiTV|Mi\s?Box|SHIELD\s+(?:TV|Android)|Projector)\b/i
+const UA_TV = IS_ANDROID && TV_UA_RE.test(navigator.userAgent)
+
+/* --- Manual target with memory ---
+   ?target=tv|phone makes the TV/phone choice explicit for undetectable
+   devices (e.g. generic Android projectors) and persists it in localStorage
+   so the next visit follows the same choice. A 'phone' override on a real TV
+   is intentional — the user picked the phone link. localStorage is wrapped:
+   some TV browsers block storage. */
+const TARGET_STORAGE_KEY = 'landing_target'
+const parseTarget = (value) => (value === 'tv' || value === 'phone' ? value : null)
+const persistTarget = (target) => {
+  try { localStorage.setItem(TARGET_STORAGE_KEY, target) } catch {}
+}
+const readStoredTarget = () => {
+  try { return parseTarget(localStorage.getItem(TARGET_STORAGE_KEY)) } catch { return null }
+}
+const readTargetOverride = () => {
+  const fromQuery = parseTarget(new URLSearchParams(location.search).get('target'))
+  if (fromQuery) {
+    persistTarget(fromQuery)
+    return fromQuery
+  }
+  return readStoredTarget()
+}
+const TARGET_OVERRIDE = readTargetOverride()
+const IS_TV = (TARGET_OVERRIDE ?? (UA_TV ? 'tv' : 'phone')) === 'tv'
 
 const APK_LABEL = 'Скачать APK'
 const TV_APK_LABEL = 'Скачать APK для Android TV'
@@ -328,6 +355,22 @@ function adjustCtaForPlatform() {
   // toggleAttribute (not the .hidden property) — see applyAndroidCtaVariant.
   iconDl.toggleAttribute('hidden', true)
   iconWeb.toggleAttribute('hidden', false)
+}
+
+/* --- Remember the manual target chosen via the alt-line APK links ---
+   Delegated on the container (renderAltLine wipes its children, the container
+   itself survives). The click only affects the next visit: the current page
+   keeps the CTA it booted with. */
+function setupTargetMemory() {
+  const container = $('alt-links')
+  if (!container) return
+  container.addEventListener('click', function (event) {
+    const link = event.target instanceof Element ? event.target.closest('a') : null
+    if (!link) return
+    const href = link.getAttribute('href') || ''
+    if (href.includes('/slovo-propovedi-tv-')) persistTarget('tv')
+    else if (href.includes('/apk/slovo-propovedi-v')) persistTarget('phone')
+  })
 }
 
 /* --- Copy SHA-256 to clipboard with feedback --- */
@@ -536,6 +579,7 @@ async function loadScreenshots() {
 adjustCtaForPlatform()
 setupShaCopy()
 setupThemeToggle()
+setupTargetMemory()
 loadRelease()
 loadScreenshots()
 // Non-blocking: links keep the static Forgejo fallback until a probe resolves.
