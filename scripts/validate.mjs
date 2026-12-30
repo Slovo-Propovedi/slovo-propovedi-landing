@@ -12,8 +12,8 @@
 //   3. QR + icon + og.png exist (icon.png and og.png verified as PNG by magic
 //      bytes); fonts dir has >= 8 .woff2.
 //   4. nginx.conf — APK MIME, caching, JSON, hidden-file deny FIRST, the
-//      security headers REPEATED inside every add_header location, the six
-//      CSP strings byte-identical with form-action 'none', and the screenshots
+//      security headers REPEATED inside every add_header location, the CSP
+//      strings byte-identical with form-action 'none', and the screenshots
 //      image + manifest locations present with the right caching.
 //   5. CHANGELOG.md has a section for the current package.json version.
 //   6. package-lock.json exists and its version matches package.json.
@@ -174,11 +174,11 @@ if (!existsSync('nginx.conf')) {
     if (reason) bad(`nginx.conf: location ${loc.selector} ${reason}`)
   }
 
-  // The six CSP strings (server level + the five repeating locations) must
+  // The seven CSP strings (server level + the six repeating locations) must
   // be byte-identical and hardened with form-action 'none'.
   const cspStrings = [...nginx.matchAll(/add_header Content-Security-Policy "([^"]+)"/g)].map((m) => m[1])
-  if (cspStrings.length !== 6) {
-    bad(`nginx.conf: expected exactly 6 CSP strings (server + 5 locations), found ${cspStrings.length}`)
+  if (cspStrings.length !== 7) {
+    bad(`nginx.conf: expected exactly 7 CSP strings (server + 6 locations), found ${cspStrings.length}`)
   } else {
     const [first, ...rest] = cspStrings
     if (rest.some((csp) => csp !== first)) {
@@ -270,13 +270,13 @@ if (html) {
 // re-guarded in the Dockerfile.
 if (existsSync('nginx.conf')) {
   const nginx = read('nginx.conf')
-  // Two consumers: the /web 302 redirect and the Access-Control-Allow-Origin
-  // header on /apk/latest.json — the web app origin is the single allowed
-  // cross-origin consumer of the public metadata.
+  // Three consumers: the /web 302 redirect and the Access-Control-Allow-Origin
+  // headers on /apk/latest.json and /apk/SHA256SUMS.txt — the web app origin is
+  // the single allowed cross-origin consumer of the public metadata.
   const placeholderCount = (nginx.match(/__WEB_HOSTNAME__/g) || []).length
-  if (placeholderCount !== 2) {
+  if (placeholderCount !== 3) {
     bad(
-      `nginx.conf: expected exactly 2 __WEB_HOSTNAME__ placeholders (/web redirect + CORS header), found ${placeholderCount}`
+      `nginx.conf: expected exactly 3 __WEB_HOSTNAME__ placeholders (/web redirect + 2 CORS headers), found ${placeholderCount}`
     )
   }
   if (!/location = \/web \{[\s\S]*?return 302 https:\/\/__WEB_HOSTNAME__;/.test(nginx)) {
