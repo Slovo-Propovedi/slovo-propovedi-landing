@@ -146,6 +146,12 @@ docker run --rm -p 8080:8080 slovo-propovedi-landing
   hostname is the single allowed cross-origin consumer: it fetches the public
   metadata to offer the APK download (GET-only, no credentials; no wildcard —
   least privilege; the `*.apk` downloads are navigations and need no CORS).
+- `location = /apk/SHA256SUMS.txt` serves the release-zip checksums as
+  `text/plain` with `no-cache`, the same least-privilege CORS header as
+  `latest.json`, and `try_files $uri =404`. The exact match is **fail-closed**:
+  without it the sums path falls through to the SPA fallback (`location /`),
+  which answers HTTP 200 with `index.html` even when the file is missing —
+  masking an updater failure as a confusing parse error.
 - The Dockerfile does **not** create `/usr/share/nginx/html/apk`; the systemd
   unit's read-only bind mount from `/slovo/landing/apk` creates the mountpoint
   automatically. **Do not COPY apk files into the image.**
@@ -363,6 +369,13 @@ Conventional commits (enforced by `.husky/commit-msg`):
    visitors get the regular APK), present-but-malformed fails closed. The hero
    CTA is three-way: Android TV → TV APK + TV icon + «Скачать APK для Android
    TV», other Android → phone APK + Android logo, non-Android → web version.
+   TV detection is UA-based (`TV_UA_RE`: standalone `TV` — also inside
+   `AndroidTV`/`Google TV` — `AFT\w*` Fire TV codes, `Bravia`, `Chromecast`,
+   `SmartTV`, `MiTV`, `Mi Box`, `SHIELD TV/Android`, `Projector`) and can be
+   overridden manually: `?target=tv|phone` is persisted in localStorage
+   (`landing_target`) and wins at boot, and clicks on the alt-line APK links
+   persist the chosen target for the next visit through a delegated listener on
+   `#alt-links` (the current page keeps the CTA it booted with).
    The alt line under the CTA lists the remaining alternatives without ever
    duplicating the CTA artifact: desktop → «Скачайте APK» + «APK для Android
    TV» (lead «Хотите установить приложение на Android?»), Android TV →
