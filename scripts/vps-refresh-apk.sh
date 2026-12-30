@@ -306,6 +306,34 @@ served_zips_present() {
 }
 
 # =============================================================================
+# read_sums_row <sums_file> <filename>
+#   Prints the lowercase sha256 hex for `filename` from a standard `sha256sum`
+#   file ("<hex>  <filename>" or "<hex> *<filename>"), matching the mobile
+#   client's parser. Empty output when the row is absent, malformed or
+#   duplicated (ambiguous rows are never guessed).
+# =============================================================================
+read_sums_row() {
+  local sums_file="$1" target_name
+  target_name="$(printf '%s' "$2" | tr 'A-Z' 'a-z')"
+  awk -v target="$target_name" '
+    {
+      line = $0
+      sub(/\r$/, "", line)
+      gsub(/^[ \t]+|[ \t]+$/, "", line)
+      if (split(line, fields, /[ \t]+/) != 2) next
+      hex = tolower(fields[1])
+      name = fields[2]
+      sub(/^\*/, "", name)
+      if (length(hex) != 64 || hex !~ /^[0-9a-f]+$/) next
+      if (tolower(name) != target) next
+      if (found != "") { found = ""; exit }
+      found = hex
+    }
+    END { if (found != "") printf "%s", found }
+  ' "$sums_file"
+}
+
+# =============================================================================
 # process_source <name> <api> <auth_header> <extra_header>
 #   Fetches + validates the release, downloads the zip, unzips it, and locates
 #   the single APK. On full success sets the globals above and returns 0;
@@ -496,6 +524,38 @@ process_source() {
     sums_actual_size="$(stat -c %s "$sums_file")"
     if [ "$sums_actual_size" -ne "$sums_asset_size" ]; then
       echo "  [$name] SHA256SUMS.txt size mismatch: got $sums_actual_size, expected $sums_asset_size"
+      return 1
+    fi
+  fi
+
+  # --- SHA256SUMS.txt must cover the published zips (fail-closed) ---
+  # A sums file without rows for the zips we publish would pass the download
+  # checks and break every mobile update until the next release.
+  local phone_zip_name="slovo-propovedi-v$version.zip"
+  local tv_zip_name="slovo-propovedi-tv-v$version.zip"
+  if ! grep -Fq "$phone_zip_name" "$sums_file"; then
+    echo "  [$name] sums missing phone zip row ($phone_zip_name)"
+    return 1
+  fi
+  if [ "$tv_count" -eq 1 ] && ! grep -Fq "$tv_zip_name" "$sums_file"; then
+    echo "  [$name] sums missing TV zip row ($tv_zip_name)"
+    return 1
+  fi
+
+  # Defense in depth: each sums row must match the zip we actually downloaded.
+  local phone_zip_sha phone_zip_row_sha
+  phone_zip_sha="$(sha256sum "$WORKDIR/phone.zip" | awk '{print $1}')"
+  phone_zip_row_sha="$(read_sums_row "$sums_file" "$phone_zip_name")"
+  if [ -z "$phone_zip_row_sha" ] || [ "$phone_zip_row_sha" != "$phone_zip_sha" ]; then
+    echo "  [$name] sums row does not match downloaded phone zip"
+    return 1
+  fi
+  if [ "$tv_count" -eq 1 ]; then
+    local tv_zip_sha tv_zip_row_sha
+    tv_zip_sha="$(sha256sum "$WORKDIR/tv.zip" | awk '{print $1}')"
+    tv_zip_row_sha="$(read_sums_row "$sums_file" "$tv_zip_name")"
+    if [ -z "$tv_zip_row_sha" ] || [ "$tv_zip_row_sha" != "$tv_zip_sha" ]; then
+      echo "  [$name] sums row does not match downloaded TV zip"
       return 1
     fi
   fi
