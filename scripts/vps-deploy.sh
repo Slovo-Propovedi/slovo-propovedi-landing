@@ -37,12 +37,11 @@ LANDING_HOSTNAME="${LANDING_HOSTNAME:?ERROR: LANDING_HOSTNAME is required (e.g. 
 WWW_HOSTNAME="${WWW_HOSTNAME:?ERROR: WWW_HOSTNAME is required (e.g. www.example.com)}"
 # Mobile repository coordinates, forwarded by the release workflow: the
 # primary Forgejo URL/org from runner env (GITHUB_SERVER_URL /
-# github.repository_owner), mirrors and repo name from Forgejo org variables.
+# github.repository_owner), the mirror and repo name from Forgejo org variables.
 # They arrive already baked into the image (release links, release-host
 # probes, CSP); the Dockerfile validated them at build time.
 REPOSITORY_URL="${REPOSITORY_URL:?ERROR: REPOSITORY_URL is required (provided by CI from the runner env)}"
 REPOSITORY_OWNER="${REPOSITORY_OWNER:?ERROR: REPOSITORY_OWNER is required (provided by CI from the runner env)}"
-MIRROR_CODEBERG_URL="${MIRROR_CODEBERG_URL:?ERROR: MIRROR_CODEBERG_URL is required (Forgejo org variable, owner-bearing URL)}"
 MIRROR_GITHUB_URL="${MIRROR_GITHUB_URL:?ERROR: MIRROR_GITHUB_URL is required (Forgejo org variable, owner-bearing URL)}"
 MOBILE_REPOSITORY_NAME="${MOBILE_REPOSITORY_NAME:?ERROR: MOBILE_REPOSITORY_NAME is required (Forgejo org variable)}"
 BASE_PATH="${BASE_PATH:-/slovo/landing}"

@@ -13,7 +13,7 @@ APK-файлы не хранятся в этом репозитории. Скр�
    `RandomizedDelaySec=30m`), а также пост-деплой и вручную через
    `refresh-apk.yml` (workflow_dispatch).
 2. Загружает последний релиз мобильного приложения: Forgejo (первичный), затем
-   зеркало Codeberg, затем зеркало GitHub — первый успешный источник побеждает. Если уже обслуживаемая версия совпадает — выход 0 без
+   зеркало GitHub — первый успешный источник побеждает. Если уже обслуживаемая версия совпадает — выход 0 без
    повторной загрузки ~30MB архива. Если у последнего релиза вообще нет
    APK-ассета (JS-only релиз, доставляется по OTA) — выход 0 с поясняющей
    строкой в логе: обновлять нечего, а фолбэк на зеркало отдал бы более
@@ -30,9 +30,13 @@ APK-файлы не хранятся в этом репозитории. Скр�
    **Смена ключа подписи:** на время перехода указать оба отпечатка через
    запятую (`старый,новый`), после — оставить только новый; `assetlinks.json`
    в мобильном репозитории обновить так же.
-4. Извлекает APK, публикует `slovo-propovedi-vX.Y.Z.apk` и `latest.json`
-   (версия, размер, SHA-256, дата) в `/slovo/landing/apk`, который nginx отдаёт
-   с MIME-типом `application/vnd.android.package-archive`.
+4. Извлекает APK, публикует `slovo-propovedi-vX.Y.Z.apk`, релизные архивы
+   `slovo-propovedi-vX.Y.Z.zip` (+ `slovo-propovedi-tv-vX.Y.Z.zip`, когда есть
+   ТВ-сборка), `SHA256SUMS.txt` и `latest.json` (версия, размер, SHA-256, дата)
+   в `/slovo/landing/apk`, который nginx отдаёт с MIME-типом
+   `application/vnd.android.package-archive`. Архивы и `SHA256SUMS.txt`
+   публикуются до `latest.json`; релиз без sums-ассета не принимается
+   (fail-closed).
    Если в релизе есть второй ассет `slovo-propovedi-tv-vX.Y.Z.zip` (сборка для
    Android TV), он проходит те же проверки (лимиты распаковки, закреплённая
    подпись) и публикуется как `slovo-propovedi-tv-vX.Y.Z.apk`, а в `latest.json`
@@ -47,7 +51,8 @@ APK-файлы не хранятся в этом репозитории. Скр�
 5. Страница показывает версию, размер и SHA-256 с кнопкой копирования и QR-кодом
    для скачивания с телефона.
 6. Хранятся последние 3 версии (`KEEP_VERSIONS=3`); телефонные и ТВ-файлы
-   прунятся независимо. При ошибке сохраняется предыдущее состояние.
+   (APK и zip) прунятся независимо. `SHA256SUMS.txt` — один перезаписываемый
+   файл, не прунится. При ошибке сохраняется предыдущее состояние.
 
 `latest.json` nginx отдаёт с заголовком `Access-Control-Allow-Origin` с адресом
 веб-версии приложения (`https://__WEB_HOSTNAME__`, хостнейм подставляется при
@@ -58,23 +63,23 @@ wildcard не используется (минимальные привилег�
 
 Ссылки на страницу релизов адаптивные: `assets/js/main.js` последовательно
 проверяет доступность API Forgejo (адрес — baked-плейсхолдеры, см. ниже), затем
-Codeberg, затем GitHub и подставляет первую ответившую страницу релизов в кнопки «Другие
+GitHub и подставляет первую ответившую страницу релизов в кнопки «Другие
 версии» и «Релизы» (а также в резервный href кнопки скачивания, пока
 `latest.json` не заменил его на APK). Проверка — GET с `cache: 'no-store'` и
 таймаутом 4 с на источник; ответом считается любой HTTP-статус (404 — «релизов
 ещё нет», хост жив), сбой — только сетевая ошибка или таймаут. Без JS и при
-недоступности всех трёх хостов остаётся статическая ссылка Forgejo из
-`index.html`. CSP (`nginx.conf`) разрешает `connect-src` только для этих трёх
+недоступности обоих хостов остаётся статическая ссылка Forgejo из
+`index.html`. CSP (`nginx.conf`) разрешает `connect-src` только для этих двух
 хостов.
 
 Адреса и названия репозитория не зашиты в код: ссылки в `index.html`, источники
 в `main.js` и хосты в CSP `nginx.conf` записаны плейсхолдерами
-(`__REPOSITORY_URL__`, `__REPOSITORY_OWNER__`, `__MIRROR_CODEBERG_URL__`,
-`__MIRROR_GITHUB_URL__`, `__MOBILE_REPOSITORY_NAME__`),
+(`__REPOSITORY_URL__`, `__REPOSITORY_OWNER__`, `__MIRROR_GITHUB_URL__`,
+`__MOBILE_REPOSITORY_NAME__`),
 которые Dockerfile подставляет при сборке из одноимённых build-args: значения
 берутся из контекста раннера (`GITHUB_SERVER_URL` / `github.repository_owner`),
-зеркала — из переменных организации (с проверкой формата: основная строка — голая
-`https://`-origin, каждое зеркало — один `https://`-URL с владельцем в пути,
+зеркало — из переменной организации (с проверкой формата: основная строка — голая
+`https://`-origin, зеркало — один `https://`-URL с владельцем в пути,
 название — slug). Скрипты
 обновления на VPS собирают URL API из тех же переменных, а dev-сервер
 подставляет их из `.env`. `validate.mjs` не даёт вернуть литеральные хосты.
@@ -123,7 +128,7 @@ Android TV» с ТВ-иконкой и поле `tv` из `latest.json`; ост�
 1. Дважды в день по таймеру `slovo-landing-refresh-shots.timer` (04:30 / 16:30 UTC,
    `RandomizedDelaySec=30m`), а также пост-деплой.
 2. Получает git-дерево мобильного репозитория (Forgejo — первичный, затем
-   зеркала Codeberg и GitHub) и выбирает канонические PNG из `assets/screenshots/`.
+   зеркало GitHub) и выбирает канонические PNG из `assets/screenshots/`.
 3. Проверяет каждый файл: магические байты PNG и git-blob sha1
    (`sha1("blob <size>\0" + содержимое)` должен совпасть с sha из дерева).
 4. Публикует файлы с именами `<stem>-<sha8>.png` (sha в имени → immutable-кеш)
@@ -219,7 +224,7 @@ npm run dev                      # локальный просмотр на http
    |---|---|
    | `LANDING_HOSTNAME` / `WWW_HOSTNAME` | `slovo-propovedi.ru` / `www.slovo-propovedi.ru` |
    | `WEB_HOSTNAME` / `DOCS_HOSTNAME` | `app.slovo-propovedi.ru` / `docs.slovo-propovedi.ru` |
-   | `MIRROR_CODEBERG_URL` / `MIRROR_GITHUB_URL` | `https://codeberg.org/Slovo_Propovedi` / `https://github.com/Slovo-Propovedi` — полное зеркало-ссылка, владелец — единственный сегмент пути |
+   | `MIRROR_GITHUB_URL` | `https://github.com/Slovo-Propovedi` — полное зеркало-ссылка, владелец — единственный сегмент пути |
    | `MOBILE_REPOSITORY_NAME` | `slovo-propovedi-mobile` |
    | `TRAEFIK_NETWORK` / `TRAEFIK_SERVICE` / `BUILDX_BUILDER` | `traefik` / `slovo-traefik.service` / `slovo-constrained` — имена из playbook |
    | `APK_SIGNER_SHA256` | `43f8df039d37ade81a17b7ae8edf8e431c7fd87ba160fd8c09c6281a54706d9b` — SHA-256 сертификата release-ключа (64 hex, как печатает `apksigner verify --print-certs`); при смене ключа — список через запятую |

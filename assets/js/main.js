@@ -7,7 +7,7 @@
 
 'use strict'
 
-/* --- Adaptive releases link: Forgejo → Codeberg → GitHub ---
+/* --- Adaptive releases link: Forgejo → GitHub ---
    The static hrefs in index.html point at the Forgejo releases page, so
    no-JS visitors (and visitors whose probes all fail) get the primary host.
    At boot we probe each host in priority order and upgrade the release links
@@ -20,12 +20,10 @@
 // owner-bearing https URL each (the owner is the only path segment, so
 // different owner spellings per host are natural) plus the repo name — all
 // Forgejo org variables (see release.yml); the dev server substitutes the same
-// placeholders from .env. Codeberg runs Forgejo, so both use the same API
-// shape; GitHub's hosts are fixed.
+// placeholders from .env. GitHub's hosts are fixed.
 const MOBILE_REPO = {
   forgejoUrl: '__REPOSITORY_URL__',
   forgejoOwner: '__REPOSITORY_OWNER__',
-  codebergUrl: '__MIRROR_CODEBERG_URL__',
   githubUrl: '__MIRROR_GITHUB_URL__',
   name: '__MOBILE_REPOSITORY_NAME__',
 }
@@ -42,7 +40,6 @@ const parseHostedUrl = (url) => {
   if (!owner) throw new Error(`mirror URL without owner path: ${url}`)
   return { origin: parsed.origin, owner }
 }
-const codeberg = parseHostedUrl(MOBILE_REPO.codebergUrl)
 const github = parseHostedUrl(MOBILE_REPO.githubUrl)
 
 const RELEASES_FALLBACK_URL = `${forgejoRepoPath(MOBILE_REPO.forgejoUrl, MOBILE_REPO.forgejoOwner)}/releases`
@@ -50,10 +47,6 @@ const RELEASE_SOURCES = [
   {
     api: forgejoReleaseApi(MOBILE_REPO.forgejoUrl, MOBILE_REPO.forgejoOwner),
     page: RELEASES_FALLBACK_URL,
-  },
-  {
-    api: forgejoReleaseApi(codeberg.origin, codeberg.owner),
-    page: `${forgejoRepoPath(codeberg.origin, codeberg.owner)}/releases`,
   },
   {
     api: `https://api.github.com/repos/${github.owner}/${MOBILE_REPO.name}/releases/latest`,

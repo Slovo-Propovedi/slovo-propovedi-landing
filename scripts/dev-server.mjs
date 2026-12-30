@@ -30,12 +30,11 @@ const DEFAULTS = {
 const REPO_KEYS = [
   'REPOSITORY_URL',
   'REPOSITORY_OWNER',
-  'MIRROR_CODEBERG_URL',
   'MIRROR_GITHUB_URL',
   'MOBILE_REPOSITORY_NAME',
 ]
 const ORIGIN_KEYS = new Set(['REPOSITORY_URL'])
-const MIRROR_URL_KEYS = new Set(['MIRROR_CODEBERG_URL', 'MIRROR_GITHUB_URL'])
+const MIRROR_URL_KEYS = new Set(['MIRROR_GITHUB_URL'])
 const ORIGIN_PATTERN = /^https:\/\/[A-Za-z0-9.-]+(:[0-9]+)?$/
 const MIRROR_URL_PATTERN = /^https:\/\/[A-Za-z0-9.-]+(:[0-9]+)?\/[A-Za-z0-9][A-Za-z0-9._-]*$/
 const SLUG_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
@@ -161,7 +160,7 @@ function loadConfig() {
       const [pattern, contract] = ORIGIN_KEYS.has(name)
         ? [ORIGIN_PATTERN, 'bare https origin, no path']
         : MIRROR_URL_KEYS.has(name)
-          ? [MIRROR_URL_PATTERN, 'https URL with the owner as its only path segment (e.g. https://codeberg.org/Slovo_Propovedi)']
+          ? [MIRROR_URL_PATTERN, 'https URL with the owner as its only path segment (e.g. https://github.com/Slovo-Propovedi)']
           : [SLUG_PATTERN, 'plain org/repo slug']
       if (!pattern.test(config.repo[name])) {
         throw new Error(

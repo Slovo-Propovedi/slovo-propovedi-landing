@@ -73,10 +73,10 @@ scripts/
   vps-deploy.sh       # Runs ON the VPS as root: builds/starts the container,
                       #   writes Traefik labels, installs refresh units
   vps-refresh-apk.sh  # Runs ON the VPS as `slovo` (sandboxed unit): fetches the
-                      #   latest mobile release (Forgejo → Codeberg → GitHub),
+                      #   latest mobile release (Forgejo → GitHub),
                       #   verifies the pinned APK signer, publishes the phone APK
-                      #   (+ the optional TV APK) + latest.json into the /apk
-                      #   bind mount
+                      #   (+ the optional TV APK), release zips + SHA256SUMS.txt
+                      #   + latest.json into the /apk bind mount
   vps-refresh-screenshots.sh # Runs ON the VPS as `slovo` (sandboxed unit): polls the mobile repo
                       #   git tree, syncs screenshots + manifest.json into the
                       #   /screenshots bind mount
@@ -188,7 +188,7 @@ docker run --rm -p 8080:8080 slovo-propovedi-landing
 - `scripts/vps-refresh-apk.sh` runs on the VPS as the `slovo` user in a
   sandboxed unit, twice daily via `slovo-landing-refresh.timer` (04:30 / 16:30
   UTC, randomized). It fetches the latest mobile release from Forgejo
-  (primary), then the Codeberg mirror, then the GitHub mirror, verifies the
+  (primary), then the GitHub mirror, verifies the
   archive (https-only downloads, zip-bomb bounds) and the **APK signing
   certificate** — `apksigner` must verify it and the signer digest must equal
   one of the digests in the `APK_SIGNER_SHA256` org variable (the mobile release
@@ -197,8 +197,13 @@ docker run --rm -p 8080:8080 slovo-propovedi-landing
   accepted for a key rotation window. Fail-closed: a missing or malformed value
   aborts the refresh instead of skipping the check. A foreign-signed APK is
   never served from any source.
-  It then atomically publishes `slovo-propovedi-vX.Y.Z.apk` +
-  `latest.json`. If the served version already matches the latest release it
+  It then atomically publishes `slovo-propovedi-vX.Y.Z.apk`, the release zips
+  (`slovo-propovedi-vX.Y.Z.zip` + optional `slovo-propovedi-tv-vX.Y.Z.zip`) and
+  `SHA256SUMS.txt` (for the mobile updater, which downloads the zip from the
+  landing and verifies it against the sums — a release without the sums asset
+  fails the source, fail-closed), then `latest.json` (written last, after every
+  file it promises is in place). If the served version already matches the
+  latest release (and its zips + sums are present on disk) it
   exits 0 early without re-downloading the ~30MB archive. A notes-only release
   (mobile OTA-only mode, no APK asset) also exits 0 with a clear log line —
   nothing to refresh, and it must not fall through to an older mirror release.
@@ -216,9 +221,11 @@ docker run --rm -p 8080:8080 slovo-propovedi-landing
   `tv` from `latest.json` automatically, while visitors keep the previously
   verified APK. The no-op
   early gate and the sha256 deep check both verify the TV half of the served
-  state, so a release that starts shipping TV archives refreshes even when the
-  phone version is already current. Old files are pruned per family
-  (`slovo-propovedi-v*.apk` / `slovo-propovedi-tv-v*.apk`): a mixed glob would
+  state and the presence of the release zips + sums, so a release that starts
+  shipping TV archives (or a served state from before zips were published)
+  refreshes even when the phone version is already current. Old files are pruned per family
+  (`slovo-propovedi-v*.apk` / `slovo-propovedi-tv-v*.apk` and the matching
+  `*.zip` families; `SHA256SUMS.txt` is a single overwritten file, never pruned): a mixed glob would
   be harmless for the phone build — under `sort -V` every `tv` name sorts
   before every phone name (`t` < `v`, decided before any digit run), so the
   kept tail is always pure phone — but it would retain zero TV builds (all TV
@@ -226,7 +233,7 @@ docker run --rm -p 8080:8080 slovo-propovedi-landing
   mobile workflow attaches the TV archive this path is a no-op.
 - `scripts/vps-refresh-screenshots.sh` runs on the VPS as the `slovo` user in a
   sandboxed unit, twice daily via `slovo-landing-refresh-shots.timer` (same
-  cadence). It polls the mobile repo git tree (Forgejo → Codeberg → GitHub; all
+  cadence). It polls the mobile repo git tree (Forgejo → GitHub; all
   URLs are baked from runner-provided repository coordinates and the mirror org
   variables), verifies each PNG, and atomically publishes the gallery +
   `manifest.json`. If the served fingerprint already matches the remote tree it
@@ -240,14 +247,12 @@ docker run --rm -p 8080:8080 slovo-propovedi-landing
   `/slovo/landing/tokens` from older deploys is unused).
 - Repository coordinates: the primary Forgejo URL/owner are provided by the
   runner (`GITHUB_SERVER_URL` / `github.repository_owner` — no org variable
-  needed); `MIRROR_CODEBERG_URL`, `MIRROR_GITHUB_URL` (GitHub hosts are fixed,
+  needed); `MIRROR_GITHUB_URL` (GitHub hosts are fixed,
   only its owner slug varies) and `MOBILE_REPOSITORY_NAME` remain Forgejo org
   variables shared with the mobile repo. The primary is a bare https origin
-  plus a plain slug owner; each mirror travels as ONE https URL whose only
+  plus a plain slug owner; the mirror travels as ONE https URL whose only
   path segment is the owner — validated identically by release.yml, the
-  Dockerfile, the refresh scripts and the dev server; the CSP build derives
-  the bare origin from the mirror URL because Forgejo's API lives outside the
-  owner path. They reach the scripts via
+  Dockerfile, the refresh scripts and the dev server. They reach the scripts via
   `/etc/default/slovo-landing` (written from runner-derived values on every
   deploy; the `REPOSITORY_URL`/`REPOSITORY_OWNER` *names* are kept for the env
   file and vps-deploy.sh) and the static site via build-time placeholders
@@ -374,8 +379,8 @@ Conventional commits (enforced by `.husky/commit-msg`):
 6. **The refresh script must never shadow `TMPDIR`** — it uses `WORKDIR` for its
    temp workspace so tools honouring the env var are not confused.
 7. **`__WEB_HOSTNAME__`/`__LANDING_HOSTNAME__` and the repository placeholders
-   (`__REPOSITORY_URL__`, `__REPOSITORY_OWNER__`, `__MIRROR_CODEBERG_URL__`,
-   `__MIRROR_GITHUB_URL__`, `__MOBILE_REPOSITORY_NAME__`)
+   (`__REPOSITORY_URL__`, `__REPOSITORY_OWNER__`, `__MIRROR_GITHUB_URL__`,
+   `__MOBILE_REPOSITORY_NAME__`)
    are replaced at image build** — never commit a real hostname or org there; keep `/web` links
    relative. Both are hostname-only by contract (no protocol, path, trailing
    slash or port), and the bare-hostname charset makes the metacharacters that

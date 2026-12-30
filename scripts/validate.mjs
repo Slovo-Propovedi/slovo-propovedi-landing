@@ -6,7 +6,7 @@
 // Checks:
 //   1. index.html — lang="ru", required element ids, static forgejo releases
 //      fallback link (no-JS; assets/js/main.js upgrades it adaptively to
-//      Codeberg/GitHub when probed), no external RESOURCE references,
+//      GitHub when probed), no external RESOURCE references,
 //      cache-busting ?v= matching package.json, og:image + twitter:card meta.
 //   2. assets/js/main.js exists and references latest.json.
 //   3. QR + icon + og.png exist (icon.png and og.png verified as PNG by magic
@@ -396,24 +396,23 @@ if (html) {
 // The coordinates are baked by the Dockerfile at image build: the primary
 // Forgejo URL/org from the runner env (GITHUB_SERVER_URL /
 // github.repository_owner, forwarded as build args by release.yml),
-// MIRROR_CODEBERG_URL, MIRROR_GITHUB_URL and MOBILE_REPOSITORY_NAME from
+// MIRROR_GITHUB_URL and MOBILE_REPOSITORY_NAME from
 // Forgejo org variables. A literal host or org in the served files would
 // silently drift from the organisation settings.
 const REPO_PLACEHOLDERS = [
   'REPOSITORY_URL',
   'REPOSITORY_OWNER',
-  'MIRROR_CODEBERG_URL',
   'MIRROR_GITHUB_URL',
   'MOBILE_REPOSITORY_NAME',
 ]
 for (const file of ['index.html', 'assets/js/main.js', 'nginx.conf']) {
   if (!existsSync(file)) continue
   const text = read(file)
-  if (/git\.lightnode\.ru|codeberg\.org|Slovo[_-]Propovedi|slovo-propovedi-mobile/.test(text)) {
+  if (/git\.lightnode\.ru|Slovo[_-]Propovedi|slovo-propovedi-mobile/.test(text)) {
     bad(`${file}: literal repository host/org/name remains (use the __REPOSITORY_*__ / __MIRROR_*__ placeholders)`)
   }
 }
-if (existsSync('nginx.conf') && !read('nginx.conf').includes("connect-src 'self' __REPOSITORY_URL__ __MIRROR_CODEBERG_URL__ https://api.github.com;")) {
+if (existsSync('nginx.conf') && !read('nginx.conf').includes("connect-src 'self' __REPOSITORY_URL__ https://api.github.com;")) {
   bad('nginx.conf: CSP connect-src must be the repository placeholders + https://api.github.com')
 }
 if (existsSync('Dockerfile')) {
@@ -494,7 +493,7 @@ if (!existsSync('.env.example')) {
   if (!example.includes('WEB_HOSTNAME')) bad('.env.example: missing WEB_HOSTNAME')
   if (!example.includes('LANDING_HOSTNAME')) bad('.env.example: missing LANDING_HOSTNAME')
   if (!example.includes('DOCS_HOSTNAME')) bad('.env.example: missing DOCS_HOSTNAME')
-  for (const name of ['REPOSITORY_OWNER', 'MIRROR_CODEBERG_URL', 'MIRROR_GITHUB_URL', 'MOBILE_REPOSITORY_NAME']) {
+  for (const name of ['REPOSITORY_OWNER', 'MIRROR_GITHUB_URL', 'MOBILE_REPOSITORY_NAME']) {
     if (!example.includes(name)) bad(`.env.example: missing ${name}`)
   }
 }

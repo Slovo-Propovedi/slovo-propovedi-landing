@@ -6,7 +6,7 @@ set -euo pipefail
 # =============================================================================
 # Runs ON the VPS as the unprivileged `slovo` user inside a sandboxed systemd
 # unit (also manually startable). Polls the mobile repo's git tree (Forgejo,
-# then the Codeberg mirror, then the GitHub mirror) for the canonical screenshots in assets/screenshots/, verifies each
+# then the GitHub mirror) for the canonical screenshots in assets/screenshots/, verifies each
 # PNG (magic bytes + git-blob sha1), and atomically publishes them + a
 # manifest.json into the landing's read-only bind-mount dir. Triggered twice
 # daily by slovo-landing-refresh-shots.timer and once after each deploy.
@@ -29,7 +29,7 @@ load_env_file() {
   [ -r "$1" ] || return 0
   while IFS='=' read -r key value || [ -n "$key" ]; do
     case "$key" in
-      REPOSITORY_URL|REPOSITORY_OWNER|MIRROR_CODEBERG_URL|MIRROR_GITHUB_URL|MOBILE_REPOSITORY_NAME|APK_SIGNER_SHA256) ;;
+      REPOSITORY_URL|REPOSITORY_OWNER|MIRROR_GITHUB_URL|MOBILE_REPOSITORY_NAME|APK_SIGNER_SHA256) ;;
       *) continue ;;
     esac
     [ -n "${!key:-}" ] && continue
@@ -49,7 +49,6 @@ require_env() {
 MISSING_ENV=0
 require_env REPOSITORY_URL
 require_env REPOSITORY_OWNER
-require_env MIRROR_CODEBERG_URL
 require_env MIRROR_GITHUB_URL
 require_env MOBILE_REPOSITORY_NAME
 if [ "$MISSING_ENV" -ne 0 ]; then
@@ -69,9 +68,9 @@ for var in REPOSITORY_URL; do
     exit 1
   fi
 done
-for var in MIRROR_CODEBERG_URL MIRROR_GITHUB_URL; do
+for var in MIRROR_GITHUB_URL; do
   if ! printf '%s' "${!var}" | grep -Eq '^https://[A-Za-z0-9.-]+(:[0-9]+)?/[A-Za-z0-9][A-Za-z0-9._-]*$'; then
-    echo "ERROR: $var must be an https URL with the owner as its only path segment, e.g. https://codeberg.org/Slovo_Propovedi (got '${!var}')" >&2
+    echo "ERROR: $var must be an https URL with the owner as its only path segment, e.g. https://github.com/Slovo-Propovedi (got '${!var}')" >&2
     exit 1
   fi
 done
@@ -86,24 +85,17 @@ done
 SCREENSHOTS_DIR="${SCREENSHOTS_DIR:-/slovo/landing/screenshots}"
 TIMEOUT="${TIMEOUT:-120}"
 
-# Tree + raw endpoints of the mobile repo on each host. Codeberg runs Forgejo:
-# same API shape as the primary repository; GitHub's hosts are fixed.
-# Owner-bearing mirror URLs: the bare origin (Forgejo's API base — its API
-# lives OUTSIDE the owner path) and the owner are both derived from the single
-# URL, so a host or owner rename is a variable change, not a script change.
-CODEBERG_ORIGIN="${MIRROR_CODEBERG_URL%/*}"
-CODEBERG_ORG="${MIRROR_CODEBERG_URL##*/}"
+# Tree + raw endpoints of the mobile repo on each host. GitHub's hosts are fixed.
+# Owner-bearing mirror URL: the owner is derived from the single URL, so a host
+# or owner rename is a variable change, not a script change.
 GITHUB_ORG="${MIRROR_GITHUB_URL##*/}"
 REPOSITORY_API="$REPOSITORY_URL/api/v1/repos/$REPOSITORY_OWNER/$MOBILE_REPOSITORY_NAME/git/trees/main?recursive=true"
 REPOSITORY_RAW="$REPOSITORY_URL/api/v1/repos/$REPOSITORY_OWNER/$MOBILE_REPOSITORY_NAME/raw/assets/screenshots"
-CODEBERG_API="$CODEBERG_ORIGIN/api/v1/repos/$CODEBERG_ORG/$MOBILE_REPOSITORY_NAME/git/trees/main?recursive=true"
-CODEBERG_RAW="$CODEBERG_ORIGIN/api/v1/repos/$CODEBERG_ORG/$MOBILE_REPOSITORY_NAME/raw/assets/screenshots"
 GITHUB_TREE_API="https://api.github.com/repos/$GITHUB_ORG/$MOBILE_REPOSITORY_NAME/git/trees/main?recursive=1"
 GITHUB_RAW="https://raw.githubusercontent.com/$GITHUB_ORG/$MOBILE_REPOSITORY_NAME/main/assets/screenshots"
 
 # https only, including every redirect, and an explicit User-Agent: GitHub's
-# API requires one, and Codeberg rejects some browser-like agents that a
-# local ~/.curlrc might inject.
+# API requires one.
 CURL_PROTO=(--proto '=https' --proto-redir '=https' --user-agent 'slovo-propovedi-landing-refresh')
 
 # --- Concurrency guard (single refresh at a time) ---
@@ -219,8 +211,6 @@ fetch_tree() {
 # --- Try sources in order; first success wins ---
 echo ">> Fetching mobile repo screenshot tree..."
 if fetch_tree "forgejo-anon" "$REPOSITORY_API" "" "" "$REPOSITORY_RAW" "?ref=main"; then
-  :
-elif fetch_tree "codeberg-anon" "$CODEBERG_API" "" "" "$CODEBERG_RAW" "?ref=main"; then
   :
 elif fetch_tree "github-anon" "$GITHUB_TREE_API" "" "Accept: application/vnd.github+json" "$GITHUB_RAW" ""; then
   :
