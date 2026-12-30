@@ -174,11 +174,11 @@ if (!existsSync('nginx.conf')) {
     if (reason) bad(`nginx.conf: location ${loc.selector} ${reason}`)
   }
 
-  // The seven CSP strings (server level + the six repeating locations) must
+  // The eight CSP strings (server level + the seven repeating locations) must
   // be byte-identical and hardened with form-action 'none'.
   const cspStrings = [...nginx.matchAll(/add_header Content-Security-Policy "([^"]+)"/g)].map((m) => m[1])
-  if (cspStrings.length !== 7) {
-    bad(`nginx.conf: expected exactly 7 CSP strings (server + 6 locations), found ${cspStrings.length}`)
+  if (cspStrings.length !== 8) {
+    bad(`nginx.conf: expected exactly 8 CSP strings (server + 7 locations), found ${cspStrings.length}`)
   } else {
     const [first, ...rest] = cspStrings
     if (rest.some((csp) => csp !== first)) {
@@ -202,6 +202,30 @@ if (!existsSync('nginx.conf')) {
     bad('nginx.conf: apk, screenshots, or asset regex location not found')
   } else if (denyIndex > apkIndex || denyIndex > shotsIndex || denyIndex > assetIndex) {
     bad('nginx.conf: dotfile-deny location must appear BEFORE the apk, screenshots, and asset regex locations')
+  }
+
+  // Release zip location must serve application/zip, cache immutably and be
+  // fail-closed (=404) so a missing archive never falls through to the SPA
+  // fallback (index.html with HTTP 200). No attachment disposition: zips are
+  // consumed by the app updater, not browsers.
+  // Selector matching uses includes(): the block extractor can capture a
+  // comment line containing the word "location" ahead of the real selector.
+  const zipLoc = locations.find((loc) => loc.selector.endsWith('~* ^/apk/.+\\.zip$'))
+  if (!zipLoc) {
+    bad('nginx.conf: release zip location (~* ^/apk/.+\\.zip$) not found')
+  } else {
+    if (!zipLoc.body.includes('default_type application/zip;')) {
+      bad('nginx.conf: release zip location missing default_type application/zip')
+    }
+    if (!zipLoc.body.includes('Cache-Control "public, max-age=31536000, immutable"')) {
+      bad('nginx.conf: release zip location missing immutable Cache-Control')
+    }
+    if (!zipLoc.body.includes('try_files $uri =404;')) {
+      bad('nginx.conf: release zip location must be fail-closed (try_files $uri =404)')
+    }
+    if (zipLoc.body.includes('Content-Disposition')) {
+      bad('nginx.conf: release zip location must not set Content-Disposition')
+    }
   }
 
   // Screenshots manifest location must exist and be served fresh (no-cache).

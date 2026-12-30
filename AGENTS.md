@@ -152,6 +152,13 @@ docker run --rm -p 8080:8080 slovo-propovedi-landing
   without it the sums path falls through to the SPA fallback (`location /`),
   which answers HTTP 200 with `index.html` even when the file is missing —
   masking an updater failure as a confusing parse error.
+- `location ~* ^/apk/.+\.zip$` serves the release ZIP archives
+  (`slovo-propovedi-vX.Y.Z.zip`, `slovo-propovedi-tv-vX.Y.Z.zip`) consumed by
+  the mobile app updater: `application/zip`, immutable caching mirroring the
+  APK location, no `Content-Disposition` (the downloader, not a browser, reads
+  them), and `try_files $uri =404` — **fail-closed** for the same reason as the
+  sums location (without it a missing zip falls through to the SPA fallback and
+  returns `index.html` with HTTP 200, masking the updater failure).
 - The Dockerfile does **not** create `/usr/share/nginx/html/apk`; the systemd
   unit's read-only bind mount from `/slovo/landing/apk` creates the mountpoint
   automatically. **Do not COPY apk files into the image.**

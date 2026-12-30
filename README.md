@@ -64,7 +64,12 @@ wildcard не используется (минимальные привилег�
 `SHA256SUMS.txt` отдаётся точным location с `Cache-Control: no-cache`,
 `Content-Type: text/plain` и `try_files $uri =404` (fail-closed): без него
 отсутствующий файл попал бы в SPA-фолбэк и вернул 200 с `index.html`, замаскировав
-сбой обновления под ошибку разбора.
+сбой обновления под ошибку разбора. Релизные zip-архивы (`slovo-propovedi-vX.Y.Z.zip`,
+`slovo-propovedi-tv-vX.Y.Z.zip`) отдаются отдельным regex-location
+`~* ^/apk/.+\.zip$` с `application/zip`, immutable-кэшем (как у APK), без
+`Content-Disposition` (архивы скачивает апдейтер приложения, а не браузер) и тем же
+`try_files $uri =404` (fail-closed): без него отсутствующий zip получил бы 200 с
+`index.html`, скрыв сбой обновления.
 
 Ссылки на страницу релизов адаптивные: `assets/js/main.js` последовательно
 проверяет доступность API Forgejo (адрес — baked-плейсхолдеры, см. ниже), затем
