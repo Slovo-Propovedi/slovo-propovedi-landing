@@ -129,13 +129,17 @@ REPOSITORY_API="$REPOSITORY_URL/api/v1/repos/$REPOSITORY_OWNER/$MOBILE_REPOSITOR
 CODEBERG_API="$CODEBERG_ORIGIN/api/v1/repos/$CODEBERG_ORG/$MOBILE_REPOSITORY_NAME/releases/latest"
 GITHUB_API="https://api.github.com/repos/$GITHUB_ORG/$MOBILE_REPOSITORY_NAME/releases/latest"
 
-# jq filters selecting the two zip assets of a release. Names (not URLs) are
-# matched so a mirrored host cannot smuggle a differently-shaped asset in: the
-# phone asset is `slovo-propovedi-v<version>.zip`, the optional TV asset is
+# jq filters selecting the two zip assets of a release and its checksum asset.
+# Names (not URLs) are matched so a mirrored host cannot smuggle a
+# differently-shaped asset in: the phone asset is
+# `slovo-propovedi-v<version>.zip`, the optional TV asset is
 # `slovo-propovedi-tv-v<version>.zip`. They cannot overlap (`v` vs `tv` follows
-# the `slovo-propovedi-` prefix).
+# the `slovo-propovedi-` prefix). The sums asset is matched as the exact name
+# `SHA256SUMS.txt`, case-insensitively — the same contract the mobile updater
+# uses; a release without it fails the source (fail-closed).
 PHONE_ZIP_SELECT='.assets[] | select(.name | test("^slovo-propovedi-v[0-9][^/]*\\.zip$"))'
 TV_ZIP_SELECT='.assets[] | select(.name | test("^slovo-propovedi-tv-v[0-9][^/]*\\.zip$"))'
+SUMS_SELECT='.assets[] | select((.name | ascii_downcase) == "sha256sums.txt")'
 
 # https only, including every redirect, and an explicit User-Agent: GitHub's
 # API requires one, and Codeberg rejects some browser-like agents that a
@@ -269,6 +273,7 @@ RELEASE_HTML_URL=""
 APK_SOURCE_FILE=""
 TV_AVAILABLE=0
 TV_SOURCE_FILE=""
+SUMS_SOURCE_FILE=""
 VERIFIED_APK_FILE=""
 
 # =============================================================================
@@ -288,6 +293,23 @@ served_tv_matches() {
     return
   fi
   [ "$served" = "slovo-propovedi-tv-v$version.apk" ] && [ -f "$APK_DIR/$served" ]
+}
+
+# =============================================================================
+# served_zips_present <version> <tv_count>
+#   Are the release zips + SHA256SUMS.txt for this version already on disk?
+#   The mobile updater downloads and verifies the release zip from the landing,
+#   so a served state from before zips were published (or with a missing file)
+#   is NOT up to date and must not short-circuit the refresh.
+# =============================================================================
+served_zips_present() {
+  local version="$1" tv_count="$2"
+  [ -f "$APK_DIR/slovo-propovedi-v$version.zip" ] || return 1
+  [ -f "$APK_DIR/SHA256SUMS.txt" ] || return 1
+  if [ "$tv_count" -eq 1 ]; then
+    [ -f "$APK_DIR/slovo-propovedi-tv-v$version.zip" ] || return 1
+  fi
+  return 0
 }
 
 # =============================================================================
@@ -374,6 +396,25 @@ process_source() {
   asset_size="$(jq -r "[$PHONE_ZIP_SELECT][0].size // empty" "$json_file")"
   html_url="$(jq -r '.html_url // empty' "$json_file")"
 
+  # --- required checksum asset (fail-closed) ---
+  # The mobile updater verifies a downloaded zip against SHA256SUMS.txt and
+  # refuses unverified downloads; a release without the sums asset cannot be
+  # published here, so this source fails and the next one is tried.
+  local sums_count sums_asset_name="" sums_asset_url="" sums_asset_size=""
+  sums_count="$(jq "[$SUMS_SELECT] | length" "$json_file")" || {
+    echo "  [$name] could not inspect SHA256SUMS assets"
+    rm -f "$json_file"
+    return 1
+  }
+  if [ "$sums_count" -ne 1 ]; then
+    echo "  [$name] expected exactly one SHA256SUMS.txt asset, found $sums_count"
+    rm -f "$json_file"
+    return 1
+  fi
+  sums_asset_name="$(jq -r "[$SUMS_SELECT][0].name" "$json_file")"
+  sums_asset_url="$(jq -r "[$SUMS_SELECT][0].browser_download_url" "$json_file")"
+  sums_asset_size="$(jq -r "[$SUMS_SELECT][0].size // empty" "$json_file")"
+
   # --- optional TV asset of the same release ---
   # 0 = not attached yet (the mobile workflow starts shipping it later), 1 =
   # exactly one. More than one is ambiguous and never guessed.
@@ -410,7 +451,8 @@ process_source() {
   current_version="$(jq -r '.version // empty' "$APK_DIR/latest.json" 2>/dev/null || true)"
   if [ -n "$current_version" ] && [ "$current_version" = "$version" ] \
      && [ -f "$APK_DIR/slovo-propovedi-v$version.apk" ] \
-     && served_tv_matches "$version" "$tv_count"; then
+     && served_tv_matches "$version" "$tv_count" \
+     && served_zips_present "$version" "$tv_count"; then
     echo ">> Up to date (v$version already served); nothing to do"
     exit 0
   fi
@@ -423,6 +465,10 @@ process_source() {
   fi
   if [ "$tv_count" -eq 1 ] && ! printf '%s' "$tv_asset_url" | grep -Eq '^https://[^[:space:]]+$'; then
     echo "  [$name] TV asset URL is not https: '$tv_asset_url'"
+    return 1
+  fi
+  if ! printf '%s' "$sums_asset_url" | grep -Eq '^https://[^[:space:]]+$'; then
+    echo "  [$name] SHA256SUMS URL is not https: '$sums_asset_url'"
     return 1
   fi
 
@@ -446,10 +492,26 @@ process_source() {
     TV_SOURCE_FILE="$VERIFIED_APK_FILE"
   fi
 
+  # --- SHA256SUMS.txt: download (fail-closed for the mobile updater) ---
+  local sums_file="$WORKDIR/SHA256SUMS.txt" sums_actual_size
+  echo "  [$name] downloading SHA256SUMS.txt ($sums_asset_name)..."
+  if ! curl -fsSL "${CURL_PROTO[@]}" --max-time "$TIMEOUT" -o "$sums_file" --url "$sums_asset_url" 2>/dev/null; then
+    echo "  [$name] SHA256SUMS.txt download failed"
+    return 1
+  fi
+  if [ -n "$sums_asset_size" ]; then
+    sums_actual_size="$(stat -c %s "$sums_file")"
+    if [ "$sums_actual_size" -ne "$sums_asset_size" ]; then
+      echo "  [$name] SHA256SUMS.txt size mismatch: got $sums_actual_size, expected $sums_asset_size"
+      return 1
+    fi
+  fi
+
   # --- success ---
   RELEASE_VERSION="$version"
   RELEASE_HTML_URL="$html_url"
   APK_SOURCE_FILE="$phone_apk"
+  SUMS_SOURCE_FILE="$sums_file"
   if [ "$tv_count" -eq 1 ]; then
     echo "  [$name] OK: v$version ($asset_name + $tv_asset_name)"
   else
@@ -509,7 +571,8 @@ existing_file="$(jq -r '.filename // empty' "$APK_DIR/latest.json" 2>/dev/null |
 # match this release too, otherwise republish (latest.json gains/loses `tv`).
 if [ -n "$existing_sha" ] && [ "$existing_sha" = "$SHA256" ] \
    && [ -n "$existing_file" ] && [ -f "$APK_DIR/$existing_file" ] \
-   && served_tv_matches "$RELEASE_VERSION" "$TV_AVAILABLE"; then
+   && served_tv_matches "$RELEASE_VERSION" "$TV_AVAILABLE" \
+   && served_zips_present "$RELEASE_VERSION" "$TV_AVAILABLE"; then
   echo ">> Up to date (sha256 $SHA256 already served); nothing to do"
   exit 0
 fi
@@ -530,6 +593,24 @@ if [ "$TV_AVAILABLE" -eq 1 ]; then
   mv -f "$APK_DIR/.tmp-$$-tv.apk" "$APK_DIR/$tv_target_name"
   chmod 0644 "$APK_DIR/$tv_target_name"
 fi
+
+# The release ZIP archives + SHA256SUMS.txt are published next to the APKs for
+# the mobile updater, which downloads the zip from the landing and verifies it
+# against SHA256SUMS.txt. Placed BEFORE latest.json is promoted so latest.json
+# never promises a zip that is not on disk yet.
+cp "$WORKDIR/phone.zip" "$APK_DIR/.tmp-$$-phone.zip"
+mv -f "$APK_DIR/.tmp-$$-phone.zip" "$APK_DIR/slovo-propovedi-v$RELEASE_VERSION.zip"
+chmod 0644 "$APK_DIR/slovo-propovedi-v$RELEASE_VERSION.zip"
+
+if [ "$TV_AVAILABLE" -eq 1 ]; then
+  cp "$WORKDIR/tv.zip" "$APK_DIR/.tmp-$$-tv.zip"
+  mv -f "$APK_DIR/.tmp-$$-tv.zip" "$APK_DIR/slovo-propovedi-tv-v$RELEASE_VERSION.zip"
+  chmod 0644 "$APK_DIR/slovo-propovedi-tv-v$RELEASE_VERSION.zip"
+fi
+
+cp "$SUMS_SOURCE_FILE" "$APK_DIR/.tmp-$$-SHA256SUMS.txt"
+mv -f "$APK_DIR/.tmp-$$-SHA256SUMS.txt" "$APK_DIR/SHA256SUMS.txt"
+chmod 0644 "$APK_DIR/SHA256SUMS.txt"
 
 # --- Write latest.json atomically ---
 size="$(stat -c %s "$APK_DIR/$target_name")"
@@ -563,17 +644,22 @@ chmod 0644 "$APK_DIR/latest.json"
 
 # --- Cleanup old versions (only after full success) ---
 echo ">> Pruning old versions (keeping newest $KEEP_VERSIONS)..."
-# Two families, pruned independently. Under a mixed `slovo-propovedi-*` glob,
-# `sort -V` places every tv name before every phone name (first differing
-# character `t` < `v`, decided before any digit run), so the `head -n -3` tail
-# is always pure phone and the current phone APK would survive — but every tv
-# file would fall into the deleted head: zero TV retention while stale phone
-# files survive.
+# APKs and release zips are each split into two families (phone, TV), pruned
+# independently. Under a mixed `slovo-propovedi-*` glob, `sort -V` places every
+# tv name before every phone name (first differing character `t` < `v`,
+# decided before any digit run), so the `head -n -3` tail is always pure phone
+# and the current phone file would survive — but every tv file would fall into
+# the deleted head: zero TV retention while stale phone files survive.
+# SHA256SUMS.txt is a single overwritten file and is never pruned.
 # shellcheck disable=SC2012 # filenames are script-controlled; ls|sort -V is the version-sort idiom
 mapfile -t to_delete < <(ls "$APK_DIR"/slovo-propovedi-v*.apk 2>/dev/null | sort -V | head -n -"$KEEP_VERSIONS")
 # shellcheck disable=SC2012 # same idiom for the TV family
 mapfile -t to_delete_tv < <(ls "$APK_DIR"/slovo-propovedi-tv-v*.apk 2>/dev/null | sort -V | head -n -"$KEEP_VERSIONS")
-for f in "${to_delete[@]}" "${to_delete_tv[@]}"; do
+# shellcheck disable=SC2012 # same idiom for the phone release-zip family
+mapfile -t to_delete_zip < <(ls "$APK_DIR"/slovo-propovedi-v*.zip 2>/dev/null | sort -V | head -n -"$KEEP_VERSIONS")
+# shellcheck disable=SC2012 # same idiom for the TV release-zip family
+mapfile -t to_delete_zip_tv < <(ls "$APK_DIR"/slovo-propovedi-tv-v*.zip 2>/dev/null | sort -V | head -n -"$KEEP_VERSIONS")
+for f in "${to_delete[@]}" "${to_delete_tv[@]}" "${to_delete_zip[@]}" "${to_delete_zip_tv[@]}"; do
   rm -f "$f"
   echo "  removed ${f##*/}"
 done
