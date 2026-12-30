@@ -5,6 +5,33 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.0] - 2026-12-30
+
+### Added
+
+- Tv target detection and manual target memory
+- Publish release zips and sums for the mobile updater
+
+### Changed
+
+- Share the alt apk download label const
+
+### Fixed
+
+- Validate sums rows cover the published zips
+- Serve release zips with dedicated nginx location
+- Serve sha256 sums with explicit nginx location
+- Pin alt line ids in the validator
+
+### Maintenance
+
+- Update agents guide for sums location and tv target memory
+- Drop codeberg mirror source
+- Replace pinned ubuntu runs-on with ubuntu-latest
+- Log the final push attempt failure too
+- Skip buildx provenance attestation on image push
+- Retry image push on registry rate limit
+
 ## [0.10.0] - 2026-12-14
 
 ### Added
@@ -194,6 +221,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Dockerfile (nginx:alpine) with read-only `/apk` bind-mount placeholder and healthcheck
 - Version bump script (`bump-version.mjs`) and QR regeneration script (`generate-qr.mjs`)
 
+[0.11.0]: https://git.lightnode.ru/Slovo_Propovedi/slovo-propovedi-landing/src/tag/v0.11.0
 [0.10.0]: https://git.lightnode.ru/Slovo_Propovedi/slovo-propovedi-landing/src/tag/v0.10.0
 [0.9.5]: https://git.lightnode.ru/Slovo_Propovedi/slovo-propovedi-landing/src/tag/v0.9.5
 [0.9.4]: https://git.lightnode.ru/Slovo_Propovedi/slovo-propovedi-landing/src/tag/v0.9.4
